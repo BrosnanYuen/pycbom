@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pycbom"
+version = "0.1.0"
+description = "Pure-Python cryptographic asset scanner and CycloneDX 1.7 CBOM generator"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "pycbom contributors" }]
+keywords = ["cbom", "cyclonedx", "cryptography", "pqc", "sbom", "security"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Security :: Cryptography",
+]
+# Core requires no third-party packages (stdlib only).
+dependencies = []
+
+[project.optional-dependencies]
+validate = ["jsonschema>=4.20"]
+crypto = ["cryptography>=42"]
+ast = ["tree-sitter>=0.23"]
+cdx = ["cyclonedx-python-lib>=10"]
+yaml = ["ruamel.yaml>=0.18"]
+hcl = ["python-hcl2>=4"]
+dev = ["pytest>=8", "jsonschema>=4.20"]
+
+[project.scripts]
+pycbom = "pycbom.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pycbom = ["py.typed", "data/schemas/*.json", "data/crypto/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

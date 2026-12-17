@@ -1,0 +1,1791 @@
+{
+ "version": 1,
+ "generated": "2026-12-17",
+ "tools": {
+  "cryptoscan": {
+   "capabilities": [
+    {
+     "ref_id": "RSA-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.signature",
+      "py.go.stdlib",
+      "py.python.cryptography",
+      "py.js.node.crypto.sign",
+      "py.rust.ring",
+      "py.c.openssl.pkey",
+      "py.php.openssl",
+      "py.shell.openssl",
+      "py.csharp.rsa"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "RSA-1024",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.signature",
+      "py.go.stdlib",
+      "py.python.cryptography",
+      "py.js.node.crypto.sign",
+      "py.rust.ring",
+      "py.c.openssl.pkey",
+      "py.php.openssl",
+      "py.shell.openssl",
+      "py.csharp.rsa"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "RSA-2048",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.signature",
+      "py.go.stdlib",
+      "py.python.cryptography",
+      "py.js.node.crypto.sign",
+      "py.rust.ring",
+      "py.c.openssl.pkey",
+      "py.php.openssl",
+      "py.shell.openssl",
+      "py.csharp.rsa"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "ECC-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.signature",
+      "py.go.stdlib",
+      "py.python.cryptography",
+      "py.js.node.crypto.sign",
+      "py.rust.ring",
+      "py.c.openssl.pkey",
+      "py.php.openssl",
+      "py.shell.openssl",
+      "py.csharp.rsa"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "DSA-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.signature",
+      "py.go.stdlib",
+      "py.python.cryptography",
+      "py.js.node.crypto.sign",
+      "py.rust.ring",
+      "py.c.openssl.pkey",
+      "py.php.openssl",
+      "py.shell.openssl",
+      "py.csharp.rsa"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "DH-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.signature",
+      "py.go.stdlib",
+      "py.python.cryptography",
+      "py.js.node.crypto.sign",
+      "py.rust.ring",
+      "py.c.openssl.pkey",
+      "py.php.openssl",
+      "py.shell.openssl",
+      "py.csharp.rsa"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "AES-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "AES-ECB",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "IV-DERIVED-001",
+     "pycbom_rules": [
+      "pycbom.config.nginx",
+      "pycbom.config.openssl",
+      "pycbom.config.database",
+      "pycbom.config.verify_bypass",
+      "py.python.ssl.verify_bypass",
+      "py.js.tls.verify_bypass"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "DES-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "3DES-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "RC4-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "BLOWFISH-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MD5-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SHA1-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SHA2-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "TLS-001",
+     "pycbom_rules": [
+      "py.python.ssl.protocol",
+      "py.java.tls.weak",
+      "py.go.tls.weak",
+      "py.js.tls.weak",
+      "py.rust.tls.weak",
+      "py.c.openssl.tls.weak",
+      "py.php.tls",
+      "pycbom.config.nginx",
+      "pycbom.config.weak_tls"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "TLS-002",
+     "pycbom_rules": [
+      "py.python.ssl.protocol",
+      "py.java.tls.weak",
+      "py.go.tls.weak",
+      "py.js.tls.weak",
+      "py.rust.tls.weak",
+      "py.c.openssl.tls.weak",
+      "py.php.tls",
+      "pycbom.config.nginx",
+      "pycbom.config.weak_tls"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CIPHER-001",
+     "pycbom_rules": [
+      "py.python.ssl.protocol",
+      "py.java.tls.weak",
+      "py.go.tls.weak",
+      "py.js.tls.weak",
+      "py.rust.tls.weak",
+      "py.c.openssl.tls.weak",
+      "py.php.tls",
+      "pycbom.config.nginx",
+      "pycbom.config.weak_tls"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "LIB-PY-001",
+     "pycbom_rules": [
+      "py.python.import",
+      "py.java.import",
+      "py.go.import",
+      "py.js.import",
+      "py.c.import"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "LIB-JAVA-001",
+     "pycbom_rules": [
+      "py.python.import",
+      "py.java.import",
+      "py.go.import",
+      "py.js.import",
+      "py.c.import"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "LIB-GO-001",
+     "pycbom_rules": [
+      "py.python.import",
+      "py.java.import",
+      "py.go.import",
+      "py.js.import",
+      "py.c.import"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "LIB-NODE-001",
+     "pycbom_rules": [
+      "py.python.import",
+      "py.java.import",
+      "py.go.import",
+      "py.js.import",
+      "py.c.import"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "LIB-OPENSSL-001",
+     "pycbom_rules": [
+      "py.python.import",
+      "py.java.import",
+      "py.go.import",
+      "py.js.import",
+      "py.c.import"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-001",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-002",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-CSR-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-PKCS12-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-CHAIN-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-TRUSTED-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-EXPIRY-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-SUBJECT-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-SIGALG-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-SIGALG-WEAK-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-KEYUSAGE-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-SAN-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-PARSE-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-VALIDATION-BYPASS-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-SELFSIGNED-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-MTLS-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-REVOCATION-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-PINNING-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "CERT-ACME-001",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.cert.csr",
+      "pycbom.cert.unreadable",
+      "py.python.ssl.protocol",
+      "py.php.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-JWK-001",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "RNG-WEAK-001",
+     "pycbom_rules": [
+      "py.python.random.weak",
+      "py.java.weak.random",
+      "py.go.weak.random",
+      "py.js.weak.random",
+      "py.rust.weak.random",
+      "py.c.weak.random",
+      "py.php.random.weak",
+      "py.csharp.weak.random"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEYSIZE-001",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-003",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-004",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-005",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KEY-006",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-KMS-001",
+     "pycbom_rules": [
+      "pycbom.secret.kms_aws",
+      "pycbom.secret.kms_azure",
+      "pycbom.secret.kms_gcp",
+      "pycbom.secret.kms_vault",
+      "py.shell.kms"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-VAULT-001",
+     "pycbom_rules": [
+      "pycbom.secret.kms_aws",
+      "pycbom.secret.kms_azure",
+      "pycbom.secret.kms_gcp",
+      "pycbom.secret.kms_vault",
+      "py.shell.kms"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-VAULT-002",
+     "pycbom_rules": [
+      "pycbom.secret.kms_aws",
+      "pycbom.secret.kms_azure",
+      "pycbom.secret.kms_gcp",
+      "pycbom.secret.kms_vault",
+      "py.shell.kms"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-KMS-002",
+     "pycbom_rules": [
+      "pycbom.secret.kms_aws",
+      "pycbom.secret.kms_azure",
+      "pycbom.secret.kms_gcp",
+      "pycbom.secret.kms_vault",
+      "py.shell.kms"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-JWT-001",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-KEY-001",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-KEY-002",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SECRET-HMAC-001",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key",
+      "pycbom.secret.pgp_private_key"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PBKDF-001",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib.kdf",
+      "py.java.jca.secretkeyfactory",
+      "py.go.stdlib",
+      "py.js.node.crypto.kdf",
+      "py.rust.rustcrypto",
+      "py.c.openssl.kdf",
+      "py.php.password",
+      "py.csharp.kdf",
+      "py.shell.htpasswd"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-MLKEM-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.pkey",
+      "py.java.jca.cipher",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-MLDSA-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.pkey",
+      "py.java.jca.cipher",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-SLHDSA-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.pkey",
+      "py.java.jca.cipher",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-FNDSA-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.pkey",
+      "py.java.jca.cipher",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-XMSS-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.pkey",
+      "py.java.jca.cipher",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-LMS-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.pkey",
+      "py.java.jca.cipher",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "PQC-LIB-001",
+     "pycbom_rules": [
+      "py.python.import",
+      "py.java.import",
+      "py.go.import",
+      "py.js.import",
+      "py.c.import"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HYBRID-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.js.tls.protocol",
+      "py.go.tls.config",
+      "py.c.openssl.tls",
+      "py.python.ssl.protocol"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HYBRID-TLS-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.js.tls.protocol",
+      "py.go.tls.config",
+      "py.c.openssl.tls",
+      "py.python.ssl.protocol"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-HMAC-SHA2-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-HMAC-SHA3-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-HMAC-SHA1-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-HMAC-MD5-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-KMAC-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-CMAC-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-GMAC-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-POLY1305-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "MAC-CBCMAC-001",
+     "pycbom_rules": [
+      "py.python.hmac",
+      "py.java.jca.mac",
+      "py.go.stdlib",
+      "py.js.node.crypto.hmac",
+      "py.rust.rustcrypto",
+      "py.c.openssl.mac",
+      "py.php.hash",
+      "py.csharp.hmac",
+      "py.shell.gpg"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KDF-HKDF-001",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib.kdf",
+      "py.java.jca.secretkeyfactory",
+      "py.go.stdlib",
+      "py.js.node.crypto.kdf",
+      "py.rust.rustcrypto",
+      "py.c.openssl.kdf",
+      "py.php.password",
+      "py.csharp.kdf",
+      "py.shell.htpasswd"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KDF-PBKDF2-001",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib.kdf",
+      "py.java.jca.secretkeyfactory",
+      "py.go.stdlib",
+      "py.js.node.crypto.kdf",
+      "py.rust.rustcrypto",
+      "py.c.openssl.kdf",
+      "py.php.password",
+      "py.csharp.kdf",
+      "py.shell.htpasswd"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KDF-ARGON2-001",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib.kdf",
+      "py.java.jca.secretkeyfactory",
+      "py.go.stdlib",
+      "py.js.node.crypto.kdf",
+      "py.rust.rustcrypto",
+      "py.c.openssl.kdf",
+      "py.php.password",
+      "py.csharp.kdf",
+      "py.shell.htpasswd"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KDF-SCRYPT-001",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib.kdf",
+      "py.java.jca.secretkeyfactory",
+      "py.go.stdlib",
+      "py.js.node.crypto.kdf",
+      "py.rust.rustcrypto",
+      "py.c.openssl.kdf",
+      "py.php.password",
+      "py.csharp.kdf",
+      "py.shell.htpasswd"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "KDF-BCRYPT-001",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib.kdf",
+      "py.java.jca.secretkeyfactory",
+      "py.go.stdlib",
+      "py.js.node.crypto.kdf",
+      "py.rust.rustcrypto",
+      "py.c.openssl.kdf",
+      "py.php.password",
+      "py.csharp.kdf",
+      "py.shell.htpasswd"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HASH-SHA3-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HASH-SHAKE-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HASH-BLAKE2-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HASH-BLAKE3-001",
+     "pycbom_rules": [
+      "py.python.hashlib",
+      "py.java.jca.messagedigest",
+      "py.go.stdlib",
+      "py.js.node.crypto.hash",
+      "py.rust.rustcrypto",
+      "py.c.openssl.digest",
+      "py.php.hash",
+      "py.csharp.digest",
+      "py.shell.digest"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SYM-CHACHA-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SYM-CHACHA20-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SYM-XCHACHA-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "SYM-AESGCM-001",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.python.cryptography",
+      "py.js.node.crypto.cipher",
+      "py.go.stdlib",
+      "py.rust.rustcrypto",
+      "py.c.openssl.cipher",
+      "py.php.openssl",
+      "py.csharp.cipher",
+      "py.shell.openssl"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "HYBRID-SIG-001",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.js.tls.protocol",
+      "py.go.tls.config",
+      "py.c.openssl.tls",
+      "py.python.ssl.protocol"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "TRUST-COMPROMISED-KEY-001",
+     "pycbom_rules": [
+      "pycbom.trust.compromised",
+      "pycbom.trust.distrusted_root"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    },
+    {
+     "ref_id": "TRUST-DISTRUSTED-ROOT-001",
+     "pycbom_rules": [
+      "pycbom.trust.compromised",
+      "pycbom.trust.distrusted_root"
+     ],
+     "status": "covered",
+     "notes": "pattern mapped to source/config detectors"
+    }
+   ]
+  },
+  "cdxgen": {
+   "capabilities": [
+    {
+     "ref_id": "js.node.crypto",
+     "pycbom_rules": [
+      "py.js.node.crypto.hash",
+      "py.js.node.crypto.hmac",
+      "py.js.node.crypto.cipher",
+      "py.js.node.crypto.sign",
+      "py.js.node.crypto.keygen",
+      "py.js.node.crypto.kdf",
+      "py.js.node.crypto.keyobject"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "js.webcrypto",
+     "pycbom_rules": [
+      "py.js.webcrypto"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "js.jose.jwt",
+     "pycbom_rules": [
+      "py.js.jwt"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "js.pq-grid.const-propagation",
+     "pycbom_rules": [
+      "py.js.node.crypto.keygen",
+      "py.js.node.crypto.keyobject",
+      "py.js.webcrypto",
+      "py.js.pqc"
+     ],
+     "status": "covered",
+     "fixtures": [
+      "internal:pq-grid"
+     ]
+    },
+    {
+     "ref_id": "python.source",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.hashlib",
+      "py.python.hmac",
+      "py.python.pycryptodome",
+      "py.python.nacl",
+      "py.python.jwt"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "java.source",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.jca.messagedigest",
+      "py.java.jca.signature",
+      "py.java.jca.keypairgenerator",
+      "py.java.jca.keyagreement",
+      "py.java.jca.mac",
+      "py.java.jca.keygenerator",
+      "py.java.jca.sslcontext"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "go.source",
+     "pycbom_rules": [
+      "py.go.stdlib",
+      "py.go.xcrypto",
+      "py.go.tls.config",
+      "py.go.jwt"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "rust.source",
+     "pycbom_rules": [
+      "py.rust.ring",
+      "py.rust.rustcrypto",
+      "py.rust.rustls",
+      "py.rust.openssl",
+      "py.rust.jwt"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "c_cpp.source",
+     "pycbom_rules": [
+      "py.c.openssl.cipher",
+      "py.c.openssl.digest",
+      "py.c.openssl.pkey",
+      "py.c.openssl.tls",
+      "py.c.mbedtls",
+      "py.c.libsodium",
+      "py.c.cryptopp",
+      "py.c.botan",
+      "py.c.wolfssl"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "csharp.source",
+     "pycbom_rules": [
+      "py.csharp.cipher",
+      "py.csharp.digest",
+      "py.csharp.hmac",
+      "py.csharp.rsa",
+      "py.csharp.ecdsa",
+      "py.csharp.kdf",
+      "py.csharp.jwt",
+      "py.csharp.tls.protocol"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "php.source",
+     "pycbom_rules": [
+      "py.php.openssl",
+      "py.php.hash",
+      "py.php.password",
+      "py.php.sodium",
+      "py.php.library",
+      "py.php.jwt"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "config.nginx.apache.openssl.java.ssh",
+     "pycbom_rules": [
+      "pycbom.config.nginx",
+      "pycbom.config.apache",
+      "pycbom.config.openssl",
+      "pycbom.config.java_security",
+      "pycbom.config.ssh"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "config.ipsec.haproxy.openvpn.wireguard",
+     "pycbom_rules": [
+      "pycbom.config.vpn"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "config.kubernetes.terraform.envoy",
+     "pycbom_rules": [
+      "pycbom.config.kubernetes",
+      "pycbom.config.terraform"
+     ],
+     "status": "partial"
+    },
+    {
+     "ref_id": "config.transport",
+     "pycbom_rules": [
+      "pycbom.config.transport",
+      "pycbom.config.cleartext",
+      "pycbom.config.verify_bypass"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "certs.x509.pkcs7",
+     "pycbom_rules": [
+      "pycbom.cert.x509"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "certs.pkcs12.jks",
+     "pycbom_rules": [
+      "pycbom.key.keystore"
+     ],
+     "status": "partial"
+    },
+    {
+     "ref_id": "keys.private.public.pgp.ssh.jwk",
+     "pycbom_rules": [
+      "pycbom.key.private",
+      "pycbom.key.public",
+      "pycbom.key.pgp",
+      "pycbom.key.jwk",
+      "pycbom.key.encrypted"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "certs.trust-checks",
+     "pycbom_rules": [
+      "pycbom.trust.compromised",
+      "pycbom.trust.distrusted_root"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "sigstore.provenance",
+     "pycbom_rules": [
+      "pycbom.cert.x509"
+     ],
+     "status": "partial"
+    },
+    {
+     "ref_id": "pqc.cnsa.agility.properties",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc",
+      "py.go.stdlib",
+      "py.csharp.cipher"
+     ],
+     "status": "partial",
+     "notes": "PQC/CNSA/classical properties emitted by builder; full agility property set partial"
+    },
+    {
+     "ref_id": "audit.cbom-pqc.cbom-security",
+     "pycbom_api": [
+      "audit"
+     ],
+     "status": "partial"
+    },
+    {
+     "ref_id": "validator.cbom-invariants",
+     "pycbom_api": [
+      "validate_cbom"
+     ],
+     "status": "covered"
+    }
+   ]
+  },
+  "cbom-generator": {
+   "capabilities": [
+    {
+     "ref_id": "certificates.chains",
+     "pycbom_rules": [
+      "pycbom.cert.x509"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "keys.7formats.10types",
+     "pycbom_rules": [
+      "pycbom.key.private",
+      "pycbom.key.public",
+      "pycbom.key.encrypted"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "openpgp",
+     "pycbom_rules": [
+      "pycbom.key.pgp"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "packages.crypto-registry",
+     "pycbom_rules": [
+      "pycbom.dep.crypto_library"
+     ],
+     "status": "partial",
+     "notes": "manifest dependencies covered; distro package DB collectors deferred"
+    },
+    {
+     "ref_id": "services.yaml-plugins",
+     "pycbom_rules": [
+      "pycbom.config.vpn",
+      "pycbom.config.nginx",
+      "pycbom.config.apache",
+      "pycbom.config.database"
+     ],
+     "status": "partial",
+     "notes": "config-based service files covered; 88-plugin host discovery deferred"
+    },
+    {
+     "ref_id": "protocol.cipher-suites",
+     "pycbom_rules": [
+      "py.c.openssl.tls",
+      "py.go.tls.config",
+      "pycbom.config.nginx",
+      "pycbom.config.vpn"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "relationships",
+     "pycbom_rules": [
+      "pycbom.cert.x509",
+      "pycbom.key.private"
+     ],
+     "status": "partial",
+     "notes": "CycloneDX dependencies/provides edges emitted"
+    },
+    {
+     "ref_id": "pqc-classifier",
+     "pycbom_rules": [
+      "py.python.pqc",
+      "py.js.pqc"
+     ],
+     "status": "partial",
+     "notes": "class/property classification implemented; break-year/urgency reports not yet"
+    },
+    {
+     "ref_id": "privacy.determinism",
+     "pycbom_api": [
+      "Scanner"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "host.packages.installed",
+     "pycbom_rules": [
+      "pycbom.host.package"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "host.kernel-crypto",
+     "pycbom_rules": [
+      "pycbom.host.kernel_crypto"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "host.ports.systemd",
+     "pycbom_rules": [
+      "pycbom.host.port",
+      "pycbom.host.service"
+     ],
+     "status": "covered"
+    }
+   ]
+  },
+  "cbomkit": {
+   "capabilities": [
+    {
+     "ref_id": "java.jca.bc.jwt.sslsocket",
+     "pycbom_rules": [
+      "py.java.jca.cipher",
+      "py.java.bouncycastle",
+      "py.java.jwt",
+      "py.java.jca.sslcontext"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "python.pyca.pycryptodome",
+     "pycbom_rules": [
+      "py.python.cryptography",
+      "py.python.pycryptodome"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "go.crypto.std.xcrypto",
+     "pycbom_rules": [
+      "py.go.stdlib",
+      "py.go.xcrypto"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "csharp.dotnet.tls",
+     "pycbom_rules": [
+      "py.csharp.cipher",
+      "py.csharp.digest",
+      "py.csharp.kdf",
+      "py.csharp.tls.protocol"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "cpp.openssl.libcrypto",
+     "pycbom_rules": [
+      "py.c.openssl.cipher",
+      "py.c.openssl.digest",
+      "py.c.openssl.pkey",
+      "py.c.openssl.mac",
+      "py.c.openssl.kdf"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "compliance.quantum_safe",
+     "pycbom_api": [
+      "compliance.check"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "behaviors.taxonomy",
+     "pycbom_rules": [],
+     "status": "deferred",
+     "notes": "optional cbomkit:behaviors property not implemented"
+    }
+   ]
+  },
+  "cbomkit-theia": {
+   "capabilities": [
+    {
+     "ref_id": "certificates.pem.der.pkcs7",
+     "pycbom_rules": [
+      "pycbom.cert.x509"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "keys.pem.private",
+     "pycbom_rules": [
+      "pycbom.key.private",
+      "pycbom.key.public",
+      "pycbom.key.encrypted"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "secrets.gitleaks.rules",
+     "pycbom_rules": [
+      "pycbom.secret.private_key",
+      "pycbom.secret.jwt",
+      "pycbom.secret.hardcoded_key",
+      "pycbom.secret.base64_key"
+     ],
+     "status": "partial",
+     "notes": "curated secret rules; full gitleaks rule set not copied"
+    },
+    {
+     "ref_id": "opensslconf",
+     "pycbom_rules": [
+      "pycbom.config.openssl"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "javasecurity.restrictions",
+     "pycbom_rules": [
+      "pycbom.config.java_security"
+     ],
+     "status": "partial",
+     "notes": "java.security disabled lists recorded; cross-checking CBOM components against JDK restrictions not implemented"
+    },
+    {
+     "ref_id": "bom.enrichment",
+     "pycbom_api": [
+      "enrich_cbom"
+     ],
+     "status": "covered"
+    },
+    {
+     "ref_id": "images.oci",
+     "pycbom_rules": [],
+     "status": "deferred",
+     "notes": "archive/OCI image scan deferred"
+    }
+   ]
+  }
+ }
+}
