@@ -12,7 +12,7 @@ from .javascript_det import detect_javascript
 from .php_det import detect_php
 from .python_det import detect_python
 from .rust_det import detect_rust
-from .shell_det import detect_shell
+from .shell_det import detect_shell, detect_tcl
 
 _DETECTORS = {
     "python": detect_python,
@@ -26,6 +26,7 @@ _DETECTORS = {
     "cpp": detect_cpp,
     "php": detect_php,
     "shell": detect_shell,
+    "tcl": detect_tcl,
     "swift": detect_swift,
     "ruby": detect_ruby,
     "kotlin": detect_java,

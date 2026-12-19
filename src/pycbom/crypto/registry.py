@@ -259,10 +259,20 @@ _SIGNATURE_OIDS: dict[str, tuple[str, str, str, str | None]] = {
     "1.2.840.113549.1.1.13": ("RSASSA-PKCS1-v1_5-SHA-512", "RSASSA-PKCS1", "SHA-512", "signature"),
     "1.2.840.113549.1.1.14": ("RSASSA-PKCS1-v1_5-SHA-224", "RSASSA-PKCS1", "SHA-224", "signature"),
     "1.2.840.113549.1.1.10": ("RSASSA-PSS", "RSASSA-PSS", None, "signature"),
-    "2.16.840.1.101.3.4.3.1": ("RSASSA-PKCS1-v1_5-SHA-224", "RSASSA-PKCS1", "SHA-224", "signature"),
-    "2.16.840.1.101.3.4.3.2": ("RSASSA-PKCS1-v1_5-SHA-256", "RSASSA-PKCS1", "SHA-256", "signature"),
-    "2.16.840.1.101.3.4.3.3": ("RSASSA-PKCS1-v1_5-SHA-384", "RSASSA-PKCS1", "SHA-384", "signature"),
-    "2.16.840.1.101.3.4.3.4": ("RSASSA-PKCS1-v1_5-SHA-512", "RSASSA-PKCS1", "SHA-512", "signature"),
+    # NIST id-dsa-with-sha2: 2.16.840.1.101.3.4.3.{1,2,3,4}
+    "2.16.840.1.101.3.4.3.1": ("DSA-SHA-224", "DSA", "SHA-224", "signature"),
+    "2.16.840.1.101.3.4.3.2": ("DSA-SHA-256", "DSA", "SHA-256", "signature"),
+    "2.16.840.1.101.3.4.3.3": ("DSA-SHA-384", "DSA", "SHA-384", "signature"),
+    "2.16.840.1.101.3.4.3.4": ("DSA-SHA-512", "DSA", "SHA-512", "signature"),
+    # NIST id-dsa-with-sha3 / id-ecdsa-with-sha3
+    "2.16.840.1.101.3.4.3.5": ("DSA-SHA3-224", "DSA", "SHA3-224", "signature"),
+    "2.16.840.1.101.3.4.3.6": ("DSA-SHA3-256", "DSA", "SHA3-256", "signature"),
+    "2.16.840.1.101.3.4.3.7": ("DSA-SHA3-384", "DSA", "SHA3-384", "signature"),
+    "2.16.840.1.101.3.4.3.8": ("DSA-SHA3-512", "DSA", "SHA3-512", "signature"),
+    "2.16.840.1.101.3.4.3.9": ("ECDSA-SHA3-224", "ECDSA", "SHA3-224", "signature"),
+    "2.16.840.1.101.3.4.3.10": ("ECDSA-SHA3-256", "ECDSA", "SHA3-256", "signature"),
+    "2.16.840.1.101.3.4.3.11": ("ECDSA-SHA3-384", "ECDSA", "SHA3-384", "signature"),
+    "2.16.840.1.101.3.4.3.12": ("ECDSA-SHA3-512", "ECDSA", "SHA3-512", "signature"),
     "2.16.840.1.101.3.4.3.13": ("RSASSA-PKCS1-v1_5-SHA3-224", "RSASSA-PKCS1", "SHA3-224", "signature"),
     "2.16.840.1.101.3.4.3.14": ("RSASSA-PKCS1-v1_5-SHA3-256", "RSASSA-PKCS1", "SHA3-256", "signature"),
     "2.16.840.1.101.3.4.3.15": ("RSASSA-PKCS1-v1_5-SHA3-384", "RSASSA-PKCS1", "SHA3-384", "signature"),
@@ -277,9 +287,9 @@ _SIGNATURE_OIDS: dict[str, tuple[str, str, str, str | None]] = {
     "1.2.840.10045.4.3.11": ("ECDSA-SHA3-384", "ECDSA", "SHA3-384", "signature"),
     "1.2.840.10045.4.3.12": ("ECDSA-SHA3-512", "ECDSA", "SHA3-512", "signature"),
     "1.2.840.10040.4.3": ("DSA-SHA-1", None, "SHA-1", "signature"),
-    "2.16.840.1.101.3.4.3.2": ("RSASSA-PKCS1-v1_5-SHA-256", "RSASSA-PKCS1", "SHA-256", "signature"),
     "1.3.101.112": ("Ed25519", "EdDSA", None, "signature"),
     "1.3.101.113": ("Ed448", "EdDSA", None, "signature"),
+    "1.2.156.10197.1.501": ("SM2-SM3", None, "SM3", "signature"),
 }
 
 _KEY_OIDS: dict[str, tuple[str, str | None, str | None, str]] = {
@@ -294,6 +304,10 @@ _KEY_OIDS: dict[str, tuple[str, str | None, str | None, str]] = {
     "1.3.101.111": ("X448", "ECDH", "other/Curve448", "key-agree"),
     "1.3.101.112": ("Ed25519", "EdDSA", "other/Ed25519", "signature"),
     "1.3.101.113": ("Ed448", "EdDSA", "other/Ed448", "signature"),
+    # wolfSSL test certificates / CSRs
+    "1.0.18033.2.2.7.1": ("FrodoKEM-976", None, None, "kem"),
+    "1.0.18033.2.2.7.2": ("FrodoKEM-1344", None, None, "kem"),
+    "1.2.156.10197.1.301": ("SM2", None, None, "signature"),
     "1.2.840.113549.1.9.16.3.18": ("ChaCha20-Poly1305", "ChaCha20", None, "ae"),
 }
 
@@ -684,6 +698,9 @@ def _digest_meta(name: str) -> dict[str, Any]:
 def _parse_jca_transform(raw: str, key_size: int | None = None) -> dict | None:
     if "/" not in raw:
         return None
+    # SHA-512/224 and SHA-512/256 are digest names, not JCA "alg/mode/padding".
+    if re.fullmatch(r"(?i)\s*sha[-_]?512\s*/\s*(?:224|256)\s*", raw):
+        return None
     parts = [p.strip() for p in raw.split("/") if p.strip()]
     if len(parts) < 2:
         return None
@@ -780,13 +797,28 @@ def canonicalize_algorithm(
     functions: Any = None,
 ) -> dict[str, Any]:
     """Return canonical algorithm metadata for a raw algorithm name."""
-    text = (raw or "").strip().strip("'\"").strip()
+    if isinstance(raw, str) or raw is None:
+        text = (raw or "").strip().strip("'\"").strip()
+    else:
+        text = str(raw).strip().strip("'\"").strip()
     if not text:
         return {
             "name": "unknown", "family": None, "primitive": None, "oid": None,
             "parameterSetIdentifier": None, "mode": _valid_mode(mode),
             "padding": _valid_padding(padding), "ellipticCurve": canonical_curve(curve),
             "digest": None, "key_size": key_size, "cryptoFunctions": _valid_functions(functions),
+        }
+
+    digest_in = _canonical_digest_from_name(digest) if digest else None
+
+    # ElGamal: the OID table stores the lower-case key; expose the canonical spelling.
+    if compact(text) in ("elgamal", "elgamalencryption"):
+        return {
+            "name": "ElGamal", "family": None, "primitive": None,
+            "oid": "1.3.6.1.4.1.3029.1.2.1", "parameterSetIdentifier": None,
+            "mode": None, "padding": None, "ellipticCurve": None,
+            "digest": None, "key_size": key_size,
+            **({"cryptoFunctions": _valid_functions(functions)} if functions else {}),
         }
 
     # OpenSSH key type spellings -> canonical algorithm names
@@ -802,6 +834,42 @@ def canonicalize_algorithm(
     if _low.startswith("ecdsa-sha2-"):
         curve = "P-256" if "nistp256" in _low else ("P-384" if "nistp384" in _low else ("P-521" if "nistp521" in _low else None))
         return canonicalize_algorithm("ECDSA", key_size=key_size, curve=curve or curve, functions=functions)
+
+    # FN-DSA / Composite ML-DSA (names contain "DSA" but are distinct)
+    _c0 = compact(text)
+    if _c0.startswith(("fndsa", "falcon")):
+        return {
+            "name": "FN-DSA", "family": None, "primitive": "signature", "oid": None,
+            "parameterSetIdentifier": None, "mode": None, "padding": None,
+            "ellipticCurve": None, "digest": None, "key_size": key_size,
+        }
+    if _c0.startswith("composite") and ("mldsa" in _c0 or "ml-dsa" in text.lower() or _c0 == "composite"):
+        return {
+            "name": "Composite-ML-DSA", "family": None, "primitive": "signature", "oid": None,
+            "parameterSetIdentifier": None, "mode": None, "padding": None,
+            "ellipticCurve": None, "digest": None, "key_size": key_size,
+        }
+    if _c0.startswith("frodokem"):
+        name = "FrodoKEM-1344" if "1344" in _c0 else "FrodoKEM-976"
+        return {
+            "name": name, "family": None, "primitive": "kem",
+            "oid": "1.0.18033.2.2.7.2" if "1344" in _c0 else "1.0.18033.2.2.7.1",
+            "parameterSetIdentifier": None, "mode": None, "padding": None,
+            "ellipticCurve": None, "digest": None, "key_size": key_size,
+        }
+    if _c0 in ("sm2", "sm2p256v1"):
+        return {
+            "name": "SM2", "family": None, "primitive": "signature",
+            "oid": "1.2.156.10197.1.301", "parameterSetIdentifier": None,
+            "mode": None, "padding": None, "ellipticCurve": None,
+            "digest": None, "key_size": key_size,
+        }
+    if _c0.startswith("compositemlkem"):
+        return {
+            "name": "Composite-ML-KEM", "family": None, "primitive": "kem", "oid": None,
+            "parameterSetIdentifier": None, "mode": None, "padding": None,
+            "ellipticCurve": None, "digest": None, "key_size": key_size,
+        }
 
     # Strip namespace-producing prefixes (module paths, library names)
     lowered = text.lower()
@@ -935,7 +1003,7 @@ def canonicalize_algorithm(
     # --- Hashes (before HMAC so hmac-sha256 doesn't look like sha256) -----
     if c.startswith("hmac") or "hmac" in c[:12] and "sha" in c or c.startswith("kmac") or c.startswith("cmac") or c == "gmac" or c.startswith("poly1305") or c.startswith("cbc-mac") or c == "cbcmac":
         if c.startswith("hmac") or ("hmac" in c and "sha" in c):
-            dig = _canonical_digest_from_name(text)
+            dig = _canonical_digest_from_name(text) or digest_in
             if dig is None and "md5" in c:
                 dig = "MD5"
             if dig is None and "sha1" in c:
@@ -981,8 +1049,16 @@ def canonicalize_algorithm(
         return meta
 
     # --- KDFs --------------------------------------------------------------
+    if c.startswith("pbkdf1") or c in ("pkcs12kdf", "pkcs12kdfsha1"):
+        name = "PBKDF1" if c.startswith("pbkdf1") else "PKCS12-KDF"
+        dig = _canonical_digest_from_name(text) or digest_in
+        return {
+            "name": name, "family": None, "primitive": "kdf", "oid": None,
+            "parameterSetIdentifier": None, "mode": None, "padding": None,
+            "ellipticCurve": None, "digest": dig, "key_size": None,
+        }
     if c.startswith("pbkdf2") or c == "pbkdf":
-        dig = _canonical_digest_from_name(text)
+        dig = _canonical_digest_from_name(text) or digest_in
         return {
             "name": "PBKDF2", "family": _valid_family("PBKDF2"), "primitive": "kdf",
             "oid": _oid_by_compact().get("pbkdf2", (None, None))[1],
@@ -990,7 +1066,7 @@ def canonicalize_algorithm(
             "ellipticCurve": None, "digest": dig, "key_size": None,
         }
     if c.startswith("hkdf"):
-        dig = _canonical_digest_from_name(text)
+        dig = _canonical_digest_from_name(text) or digest_in
         return {
             "name": "HKDF", "family": _valid_family("HKDF"), "primitive": "kdf",
             "oid": _oid_by_compact().get("hkdfWithSha256", (None, None))[1] if not dig else None,

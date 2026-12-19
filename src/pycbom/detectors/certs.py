@@ -22,6 +22,7 @@ from ..parse.x509 import parse_certificate_der
 from ..parse.pem import parse_pem_blocks
 from ..rules import register_rule
 from .base import DetectionContext
+from .common import add_algo
 
 _RULES = [
     ("pycbom.cert.x509", "X.509 certificate detected", "Certificate", "info", ["theia:certificates", "cdxgen:certificates"]),
@@ -180,6 +181,23 @@ def _register_key(ctx: DetectionContext, path: str, info: dict[str, Any], loc: M
     size = info.get("keySize") if isinstance(info.get("keySize"), int) else None
     key_type = info.get("keyType")
     alg_key = _key_algorithm_asset(ctx, info, loc)
+    # Encrypted keys carry plaintext KDF/cipher metadata (PBES2 or legacy
+    # DEK-Info); expose those as algorithm assets instead of hiding them in
+    # key-material properties only.
+    if info.get("cipher"):
+        add_algo(ctx, None, 0, str(info["cipher"]), "pycbom.key.encrypted", location=loc,
+                 message=f"Encrypted key cipher {info['cipher']}", evidence_kind="certificate-field",
+                 functions=["encrypt", "decrypt"])
+    if info.get("kdf"):
+        kprops: dict[str, str] = {}
+        if info.get("kdfIterations"):
+            kprops["pycbom:kdfIterations"] = str(info["kdfIterations"])
+        for _k in ("kdfCost", "kdfBlockSize", "kdfParallelization"):
+            if info.get(_k):
+                kprops[f"pycbom:{_k}"] = str(info[_k])
+        add_algo(ctx, None, 0, str(info["kdf"]), "pycbom.key.encrypted", location=loc,
+                 message=f"Encrypted key KDF {info['kdf']}", evidence_kind="certificate-field",
+                 digest=info.get("kdfDigest"), functions=["keyderive"], properties=kprops)
     props: dict[str, str] = {"pycbom:material:redacted": "true"}
     if encrypted:
         props["cdx:crypto:keyEncrypted"] = "true"
@@ -191,6 +209,9 @@ def _register_key(ctx: DetectionContext, path: str, info: dict[str, Any], loc: M
         props["cdx:crypto:kdf"] = str(info["kdf"])
     if info.get("kdfIterations"):
         props["cdx:crypto:kdfIterations"] = str(info["kdfIterations"])
+    for _k in ("kdfCost", "kdfBlockSize", "kdfParallelization"):
+        if info.get(_k):
+            props[f"pycbom:{_k}"] = str(info[_k])
     if info.get("cipher"):
         props["cdx:crypto:cipher"] = str(info["cipher"])
     if info.get("pemLabel"):
@@ -202,7 +223,7 @@ def _register_key(ctx: DetectionContext, path: str, info: dict[str, Any], loc: M
     profile_extra: dict[str, Any] = {"keyEncrypted": encrypted}
     if info.get("keystore"):
         profile_extra["keystore"] = info["keystore"]
-    for fld in ("kdf", "kdfIterations", "cipher"):
+    for fld in ("kdf", "kdfIterations", "kdfDigest", "cipher", "kdfCost", "kdfBlockSize", "kdfParallelization"):
         if info.get(fld):
             profile_extra[fld] = info[fld]
     spki_sha = info.get("spkiSha256")
@@ -451,14 +472,16 @@ def _line_of_offset(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def _process_parsed(ctx: DetectionContext, path: str, text: str, parsed: ParsedCrypto, *, ext: str | None) -> None:
+def _process_parsed(ctx: DetectionContext, path: str, text: str, parsed: ParsedCrypto, *, ext: str | None,
+                    allow_unreadable: bool = True) -> None:
     for rec in parsed.certs:
         line = rec.get("pemLine") or 1
         loc = ModelLocation(path=path, line=line, column=1, offset=0,
                             symbol=rec.get("subjectName", "")[:120] or "certificate")
         _register_cert(ctx, path, rec, loc, ext=ext)
-    for u in parsed.unreadable:
-        _unreadable_cert(ctx, path, u.get("sha256", ""), u.get("line") or 1, u.get("reason", "malformed-encoding"))
+    if allow_unreadable:
+        for u in parsed.unreadable:
+            _unreadable_cert(ctx, path, u.get("sha256", ""), u.get("line") or 1, u.get("reason", "malformed-encoding"))
     for info in parsed.keys:
         line = info.get("line") or 1
         loc = ModelLocation(path=path, line=line, column=1, offset=0,
@@ -499,7 +522,8 @@ def _process_parsed(ctx: DetectionContext, path: str, text: str, parsed: ParsedC
         _register_pgp(ctx, path, packet, loc)
 
 
-def detect_certs(ctx: DetectionContext, path: str, text: str | None, data: bytes, *, ext: str | None = None) -> None:
+def detect_certs(ctx: DetectionContext, path: str, text: str | None, data: bytes, *, ext: str | None = None,
+                 allow_unreadable: bool = True) -> None:
     """Detect certificates/keys from a dedicated cert file or embedded PEM/JSON."""
     if text is not None:
         parsed = parse_crypto_text(text, path, ext=ext)
@@ -540,15 +564,15 @@ def detect_certs(ctx: DetectionContext, path: str, text: str | None, data: bytes
                     u["line"] = line
                 for info in sub.keys:
                     info["line"] = line
-                _process_parsed(ctx, path, text, sub, ext=ext)
+                _process_parsed(ctx, path, text, sub, ext=ext, allow_unreadable=allow_unreadable)
         # Register standard parsed content
-        _process_parsed(ctx, path, text, parsed, ext=ext)
+        _process_parsed(ctx, path, text, parsed, ext=ext, allow_unreadable=allow_unreadable)
     if data and (text is None or (not text and data[:1] in (b"\x30", b"\xfe", b"\xce"))):
         parsed_bin = parse_crypto_binary(data, path, ext=ext)
-        _process_parsed(ctx, path, "", parsed_bin, ext=ext)
+        _process_parsed(ctx, path, "", parsed_bin, ext=ext, allow_unreadable=allow_unreadable)
     elif data and data[:1] in (b"\x30", b"\xfe", b"\xce") and not text:
         parsed_bin = parse_crypto_binary(data, path, ext=ext)
-        _process_parsed(ctx, path, "", parsed_bin, ext=ext)
+        _process_parsed(ctx, path, "", parsed_bin, ext=ext, allow_unreadable=allow_unreadable)
 
 
 _PEM_BEGIN_RE = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----")
@@ -586,10 +610,25 @@ def detect_source_pem(ctx: DetectionContext, path: str, src, *, ext: str | None 
                 break
         block = "".join(chunks)
         if end_marker in block:
+            # Require a real non-empty base64/armor body: source constants such as
+            # "-----BEGIN PUBLIC KEY-----" + "\n-----END PUBLIC KEY-----" must
+            # not be parsed as keys.
+            bm = re.search(r"-----BEGIN [A-Z0-9 ]+-----(.*?)-----END [A-Z0-9 ]+-----", block, re.S)
+            body = bm.group(1) if bm else ""
+            payload = []
+            for ln in body.splitlines():
+                ln = ln.strip()
+                if not ln or ln.startswith(("Proc-Type:", "DEK-Info:")):
+                    continue
+                payload.append(ln)
+            joined = "".join(payload)
+            if len(joined) < 16 or not re.fullmatch(r"[A-Za-z0-9+/=]+", joined):
+                i += 1
+                continue
             try:
                 line = src.line_col(lits[i].start + m.start())[0]
                 padded = "\n" * max(0, line - 1) + block
-                detect_certs(ctx, path, padded, b"", ext=ext)
+                detect_certs(ctx, path, padded, b"", ext=ext, allow_unreadable=False)
             except Exception:
                 pass
             i = j

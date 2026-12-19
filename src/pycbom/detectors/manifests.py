@@ -70,7 +70,7 @@ _GO_LIBS = {
     "github.com/golang-jwt/jwt": ("golang-jwt/jwt", ["HMAC-SHA-256", "RSASSA-PKCS1-v1_5-SHA-256", "ECDSA-SHA-256"]),
     "github.com/golang-jwt/jwt/v5": ("golang-jwt/jwt/v5", ["HMAC-SHA-256", "RSASSA-PKCS1-v1_5-SHA-256", "ECDSA-SHA-256"]),
     "github.com/dgrijalva/jwt-go": ("dgrijalva/jwt-go", ["HMAC-SHA-256", "RSA"]),
-    "github.com/cloudflare/circl": ("circl", ["ML-KEM-768", "ML-DSA-65", "X25519"]),
+    "github.com/cloudflare/circl": ("circl", ["ML-KEM-768", "ML-DSA-65", "X25519", "ECDH"]),
     "github.com/lestrrat-go/jwx/v2": ("lestrrat-go/jwx/v2", ["HMAC-SHA-256", "RSA", "ECDSA"]),
 }
 _MAVEN_LIBS = {
@@ -164,6 +164,14 @@ def _record_library(ctx: DetectionContext, path: str, line: int, name: str, vers
             props["cdx:crypto:pqc:libraryHasPqApi"] = "true" if ge else "false"
     alg_keys: list[str] = []
     for alg_name in provides[:12]:
+        if alg_name.upper() == "TLS":
+            # TLS is a protocol capability, not an algorithm asset.
+            pkey = ctx.add_protocol(
+                "tls", location=loc, rule_id=None, message=f"Crypto library dependency provides TLS ({display})",
+                evidence_kind="manifest-dependency", tags=("dependency", ecosystem),
+            )
+            alg_keys.append(pkey)
+            continue
         meta = registry.canonicalize_algorithm(alg_name)
         if meta.get("name") == "unknown":
             continue

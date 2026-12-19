@@ -210,6 +210,9 @@ def detect_php(ctx: DetectionContext, src) -> None:
 
     # weak random
     for m in re.finditer(r"(?<![\w>])(rand|mt_rand|mt_srand|srand|uniqid|lcg_value)\s*\(", masked):
+        before_call = masked[max(0, m.start() - 40):m.start()]
+        if re.search(r"\bfunction\s+(?:&\s*)?$", before_call):
+            continue
         ctx.add_finding(
             rule_id="py.php.random.weak", message=f"PHP {m.group(1)}() is not cryptographically secure",
             category="Random Number Generation", severity="low", confidence="medium",
@@ -281,17 +284,23 @@ def detect_php(ctx: DetectionContext, src) -> None:
         code_ctx = any(x in before for x in ("=>", "=", "(", ",")) or any(x in after for x in ("=>", "="))
         if not code_ctx:
             continue
-        # TLS version string literals (tlsv1.2 / tlsv1.3 / tlsv1.1 / sslv3)
-        vm = re.fullmatch(r"(tls|ssl)v?(\d(?:_\d)?)", low)
+        # TLS version string literals (tlsv1, tlsv1.0, tlsv10, tlsv1_2, sslv3, ...)
+        vm = re.fullmatch(r"(tls|ssl)v?(\d(?:[._]\d)?|\d{2})", low)
         if vm:
             if low.startswith("ssl"):
                 ver = None
                 weak = True
             else:
-                num = vm.group(2).replace("_", ".")
-                if num == "1":
-                    num = "1.0"
-                ver = num if num in ("1.0", "1.1", "1.2", "1.3") else None
+                raw_num = vm.group(2)
+                compact_num = raw_num.replace(".", "").replace("_", "")
+                if compact_num == "1":
+                    ver = "1.0"
+                elif compact_num in ("10", "11", "12", "13"):
+                    ver = f"{compact_num[0]}.{compact_num[1]}"
+                elif raw_num in ("1.0", "1.1", "1.2", "1.3"):
+                    ver = raw_num
+                else:
+                    ver = None
                 weak = ver in ("1.0", "1.1")
             ctx.add_protocol("tls", version=ver, location=make_location(src, lit.start, symbol=raw),
                              rule_id="py.php.tls", message=f"PHP TLS version literal {raw!r}",
@@ -316,7 +325,20 @@ def detect_php(ctx: DetectionContext, src) -> None:
             raw = {"bcrypt2y": "bcrypt"}.get(low, raw)
             add_algo(ctx, src, lit.start, raw, "py.php.password", functions=["keyderive"])
             continue
-        if low in ("blowfish", "aes", "des", "tripledes", "3des", "rc4", "chacha20", "twofish", "camellia", "sm4", "serpent"):
+        # Full cipher-method names (e.g. config values such as "aes-256-gcm").
+        if re.fullmatch(r"(?:aes-\d{3}-(?:cbc|gcm|ctr|ecb|cfb|ofb|ocb)|des-ede3(?:-cbc)?|des-cbc|"
+                        r"bf-(?:cbc|ecb)|cast5-cbc|camellia-\d{3}-cbc|chacha20(?:-poly1305)?|"
+                        r"rc2-cbc|sm4-cbc)", low):
+            mapped = _php_cipher(raw)
+            add_algo(ctx, src, lit.start, mapped, "py.php.library",
+                     functions=["encrypt", "decrypt"])
+            continue
+        # Bare ambiguous names ("des", "aes", "rc4") must have a crypto context
+        # (avoid localization strings such as Catalan 'des').
+        if low in ("aes", "tripledes", "3des", "rc4", "chacha20", "twofish", "camellia", "sm4", "serpent"):
+            key_ctx = re.search(r"(?:cipher|algo|method|hash|digest|tls|crypto)[\w'\"]*\s*[=:>]\s*$", before, re.I)
+            if not key_ctx:
+                continue
             add_algo(ctx, src, lit.start, {"tripledes": "3DES"}.get(low, raw), "py.php.library")
             continue
         # TLS group / curve names (secp256r1, x25519, X25519MLKEM768, ...)
@@ -343,16 +365,17 @@ def detect_php(ctx: DetectionContext, src) -> None:
         ("rsa", "RSA"), ("ecdsa", "ECDSA"), ("curve25519", "X25519"), ("dh", "DH"),
     ]
     for m in re.finditer(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)", masked):
-        low = m.group(1).lower()
+        cname = m.group(1)
+        low = cname.lower()
+        seg = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", cname).lower()
         if not any(tag in low for tag in ("cipher", "hash", "crypto", "rsa", "ecdsa", "des", "aes",
                                           "rc2", "rc4", "salsa", "chacha", "poly", "curve", "dh", "blow",
                                           "twofish", "argon", "bcrypt", "pwhash", "pbkdf", "scrypt")):
             continue
         for tok, raw in php_class_tokens:
             if tok in low:
-                if tok == "des" and not re.search(r"(?:^|[^a-z])des(?:$|[^a-z])", low):
-                    continue
-                if tok == "dh" and not re.search(r"(?:^|[^a-z])dh(?:$|[^a-z])", low):
+                if tok in ("des", "dh", "rsa", "aes", "rc2", "rc4", "sm4", "x448", "md5") and not re.search(
+                        rf"(?:^|_){re.escape(tok)}(?:_|$)", seg):
                     continue
                 fn = ["digest"] if raw in ("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512") else (
                     ["tag"] if raw == "Poly1305" else None)

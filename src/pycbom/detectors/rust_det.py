@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from ..crypto import registry
-from ..crypto.tls import parse_tls_cipher_suite
+from ..crypto.tls import parse_tls_cipher_suite, parse_openssl_cipher_list
 from ..rules import register_rule
 from .base import DetectionContext, make_location
 from .common import add_algo, call_args, find_int
@@ -26,6 +26,24 @@ _RULES = [
 
 for _rid, _title, _cat, _sev, _parity in _RULES:
     register_rule(_rid, _title, language=_LANG, category=_cat, severity=_sev, parity_refs=_parity, tags=("rust",))
+
+_RUSTCRYPTO_BLOCK = [
+    ("Aria128", "ARIA-128", None), ("Aria192", "ARIA-192", None), ("Aria256", "ARIA-256", None),
+    ("Aria", "ARIA", None), ("BeltBlock", "Belt", None),
+    ("Camellia128", "Camellia-128", None), ("Camellia192", "Camellia-192", None),
+    ("Camellia256", "Camellia-256", None), ("Camellia", "Camellia", None),
+    ("Cast5", "CAST5", None), ("Cast6", "CAST6", None), ("Des", "DES", None),
+    ("TdesEde2", "3DES", None), ("TdesEde3", "3DES", None),
+    ("Gift128", "GIFT", None), ("Gift", "GIFT", None), ("Idea", "IDEA", None),
+    ("Kuznyechik", "Kuznyechik", None), ("Gost89", "GOST", None), ("Magma", "Magma", None),
+    ("Rc2", "RC2", None), ("RC2", "RC2", None), ("Rc5", "RC5", None), ("RC5", "RC5", None),
+    ("Rc6", "RC6", None), ("RC6", "RC6", None), ("Serpent", "Serpent", None),
+    ("Speck128", "Speck", None), ("Speck", "Speck", None),
+    ("Threefish256", "Threefish", None), ("Threefish512", "Threefish", None),
+    ("Threefish1024", "Threefish", None), ("Threefish", "Threefish", None), ("Xtea", "XTEA", None),
+    ("Aes128", "AES", 128), ("Aes192", "AES", 192), ("Aes256", "AES", 256),
+    ("Blowfish", "Blowfish", None), ("Twofish", "Twofish", None), ("Sm4", "SM4", None),
+]
 
 _RING_DIGESTS = {
     "SHA1_FOR_LEGACY_USE_ONLY": "SHA-1", "SHA256": "SHA-256", "SHA384": "SHA-384",
@@ -256,6 +274,42 @@ def detect_rust(ctx: DetectionContext, src) -> None:
                          functions=["encrypt", "decrypt"])
                 break
 
+    # Lowercase crate-path calls and cipher-kind enum constants. Many Rust
+    # crates expose digest functions directly (e.g. blake3::hash) or select
+    # ciphers through enums (e.g. CipherKind::AES_128_GCM), without a
+    # capitalized RustCrypto type token.
+    for m in re.finditer(r"\bblake3\s*::", masked):
+        add_algo(ctx, src, m.start(), "BLAKE3", "py.rust.rustcrypto", functions=["digest"])
+    for m in re.finditer(r"\b(?:sha2|sha1|sha3|md5)::([A-Za-z0-9_]+)", masked):
+        crate, tok = m.group(0).split("::", 1)[0], m.group(1)
+        raw = _RUSTCRYPTO_DIGESTS.get(tok) or registry._canonical_digest_from_name(tok)
+        if raw:
+            add_algo(ctx, src, m.start(), raw, "py.rust.rustcrypto", functions=["digest"])
+    for m in re.finditer(r"\b(?:CipherKind|Cipher|Method|Algorithm)::(AES_?(?:128|192|256)_?(?:GCM|CBC|CTR|ECB|CCM)|CHACHA20_?POLY1305)\b", masked, re.I):
+        tok = m.group(1).upper()
+        if tok.startswith("CHACHA20"):
+            add_algo(ctx, src, m.start(), "ChaCha20-Poly1305", "py.rust.rustcrypto", functions=["encrypt", "decrypt"])
+            add_algo(ctx, src, m.start(), "Poly1305", "py.rust.rustcrypto", functions=["tag"])
+        else:
+            am = re.match(r"AES_?(\d{3})_?(GCM|CBC|CTR|ECB|CCM)", tok)
+            if am:
+                bits = int(am.group(1))
+                mode = am.group(2).lower()
+                add_algo(ctx, src, m.start(), "AES", "py.rust.rustcrypto", key_size=bits, mode=mode,
+                         functions=["encrypt", "decrypt"])
+    for m in re.finditer(r"\b((?:X)?ChaCha(?:8|12|20))Poly1305(?:Cipher)?\b", masked):
+        base = m.group(1)
+        raw = f"{base}-Poly1305"
+        add_algo(ctx, src, m.start(), raw, "py.rust.rustcrypto", functions=["encrypt", "decrypt"])
+        add_algo(ctx, src, m.start(), "Poly1305", "py.rust.rustcrypto", functions=["tag"])
+    for m in re.finditer(r"\b(?:Salsa20|XSalsa20)(?:Poly1305|Cipher)?\b", masked):
+        tok = m.group(0)
+        add_algo(ctx, src, m.start(), "XSalsa20-Poly1305" if tok.startswith("XSalsa") and "Poly1305" in tok
+                 else ("Salsa20" if tok.startswith("Salsa") else "XSalsa20"), "py.rust.rustcrypto",
+                 functions=["encrypt", "decrypt"] if "Poly1305" in tok else None)
+        if "Poly1305" in tok:
+            add_algo(ctx, src, m.start(), "Poly1305", "py.rust.rustcrypto", functions=["tag"])
+
     # Extended AEAD algorithm families (AES-GCM-SIV, AES-SIV, CCM, EAX, OCB3, ...)
     for type_name, raw, bits in _RUSTCRYPTO_AEAD_EXTRA:
         for m in re.finditer(rf"\b{type_name}\b", masked):
@@ -276,6 +330,30 @@ def detect_rust(ctx: DetectionContext, src) -> None:
                 add_algo(ctx, src, m.start(), raw, "py.rust.rustcrypto", functions=fn)
             break
 
+    # RustCrypto block ciphers (AES, ARIA, Camellia, CAST, DES, etc.)
+    _seen_block: set[str] = set()
+    for type_name, raw, bits in _RUSTCRYPTO_BLOCK:
+        key_id = raw + (str(bits) if bits else "")
+        if key_id in _seen_block:
+            continue
+        pat = rf"\b{re.escape(type_name)}[A-Za-z0-9_]*" if type_name in ("Speck", "Threefish") else rf"\b{re.escape(type_name)}\b"
+        for m in re.finditer(pat, masked):
+            tail = masked[m.end():m.end() + 40]
+            before = masked[max(0, m.start() - 32):m.start()]
+            ok = (type_name in ("Speck", "Threefish") or
+                  bool(re.match(r"\s*(?:::|<)", tail)) or
+                  re.search(r"\b(?:pub\s+)?(?:struct|type|enum)\s+$", before) is not None or
+                  re.match(r"^\s*(?:use\s+)?(?:crate::|[A-Za-z0-9_]+::)*$", before))
+            if not ok:
+                continue
+            _seen_block.add(key_id)
+            if bits:
+                add_algo(ctx, src, m.start(), "AES", "py.rust.rustcrypto", key_size=bits,
+                         functions=["encrypt", "decrypt"])
+            else:
+                add_algo(ctx, src, m.start(), raw, "py.rust.rustcrypto", functions=["encrypt", "decrypt"])
+            break
+
     # HMAC generic: Hmac<Sha256>, Hmac::<Sha256>, SimpleHmac<Sha256>
     for m in re.finditer(r"\b(?:Hmac|SimpleHmac)\s*(?:::\s*|:\s*)?<\s*(?:[A-Za-z0-9_]+::)*([A-Za-z0-9_]+)\s*>", masked):
         tok = m.group(1)
@@ -287,6 +365,16 @@ def detect_rust(ctx: DetectionContext, src) -> None:
         dm = re.search(r"<\s*([A-Za-z0-9_]+)\s*>", prev)
         dig = _RUSTCRYPTO_DIGESTS.get(dm.group(1)) if dm else None
         add_algo(ctx, src, m.start(), f"HMAC-{dig}" if dig else "HMAC", "py.rust.rustcrypto", digest=dig, functions=["tag"])
+
+    # PBKDF2 PRF variants / HMAC algorithm identifiers (e.g. HmacWithSha256, hmacWithSHA1)
+    for m in re.finditer(r"\bHmacWithSha(1|224|256|384|512)\b|\bhmac_?sha(1|224|256|384|512)\b", masked):
+        digit = next(g for g in m.groups() if g)
+        dig = {"1": "SHA-1", "224": "SHA-224", "256": "SHA-256", "384": "SHA-384", "512": "SHA-512"}[digit]
+        add_algo(ctx, src, m.start(), f"HMAC-{dig}", "py.rust.rustcrypto", digest=dig, functions=["tag"])
+    # Elliptic-curve Diffie-Hellman (elliptic_curve::ecdh, EphemeralSecret, diffie_hellman)
+    for m in re.finditer(r"\belliptic_curve\s*::\s*ecdh\b|\bEphemeralSecret\b|\bdiffie_hellman\s*\(", masked):
+        add_algo(ctx, src, m.start(), "ECDH", "py.rust.rustcrypto", functions=["keyderive"])
+        break
 
     # KDFs
     for m in re.finditer(r"\b(?:pbkdf2|scrypt|argon2|bcrypt|hkdf)\s*::\s*([A-Za-z0-9_]+)\s*\(", masked):
@@ -308,6 +396,10 @@ def detect_rust(ctx: DetectionContext, src) -> None:
     for m in re.finditer(r"\bHkdf\s*(?:::\s*|:\s*)?<\s*([A-Za-z0-9_]+)\s*>", masked):
         dig = _RUSTCRYPTO_DIGESTS.get(m.group(1))
         add_algo(ctx, src, m.start(), "HKDF", "py.rust.rustcrypto", digest=dig, functions=["keyderive"])
+    # scrypt crate paths/types (e.g. scrypt::Params::new, ScryptParams)
+    for m in re.finditer(r"\bscrypt\s*::|\bScryptParams\b", masked):
+        add_algo(ctx, src, m.start(), "scrypt", "py.rust.rustcrypto", functions=["keyderive"])
+        break
 
     # Asymmetric RustCrypto / dalek / openssl-crate
     for m in re.finditer(r"\b(?:rsa\s*::\s*)?(RsaPrivateKey|RsaPublicKey)\s*::\s*(new|from_pem|from_pkcs8|from_der|from_public_key_pem)?\s*\(", masked):
@@ -354,27 +446,116 @@ def detect_rust(ctx: DetectionContext, src) -> None:
         curve = {"p256": "P-256", "p384": "P-384", "p521": "P-521", "k256": "secp256k1"}[m.group(0).split(":")[0].strip()]
         add_algo(ctx, src, m.start(), "ECDSA", "py.rust.rustcrypto", curve=curve)
 
+    # Signature crates: XMSS, LMS/HSS, ECDSA, SLH-DSA parameter sets
+    _sp = str(getattr(src, "path", "")).lower()
+    if "/xmss/" in _sp or _sp.startswith("xmss/") or re.search(r"\bXmss[A-Za-z0-9_]*", masked):
+        xm = re.search(r"\bXmss[A-Za-z0-9_]*", masked)
+        add_algo(ctx, src, xm.start() if xm else 0, "XMSS", "py.rust.rustcrypto", functions=["sign", "verify"])
+    if "/lms/" in _sp or _sp.startswith("lms/") or "/hbss/" in _sp or _sp.startswith("hbss/") or re.search(r"\b(?:Lms|Hss)[A-Za-z0-9_]*", masked):
+        lm = re.search(r"\b(?:Lms|Hss)[A-Za-z0-9_]*", masked)
+        add_algo(ctx, src, lm.start() if lm else 0, "LMS", "py.rust.rustcrypto", functions=["sign", "verify"],
+                 properties={"pycbom:scheme": "LMS/HSS"})
+        if "/hbss/" in _sp or _sp.startswith("hbss/") or "Hss" in masked:
+            add_algo(ctx, src, lm.start() if lm else 0, "HSS", "py.rust.rustcrypto", functions=["sign", "verify"])
+    if "/ecdsa/" in _sp or _sp.startswith("ecdsa/"):
+        em = re.search(r"\b(?:SigningKey|VerifyingKey|Signature)\b", masked)
+        add_algo(ctx, src, em.start() if em else 0, "ECDSA", "py.rust.rustcrypto", functions=["sign", "verify"])
+    if "/slh-dsa/" in _sp or _sp.startswith("slh-dsa/"):
+        found_slh = False
+        for sm in re.finditer(r"\b(Sha2|Shake)_?(128|192|256)([fs])\b", masked):
+            raw = f"SLH-DSA-{sm.group(1).upper()}-{sm.group(2)}{sm.group(3).lower()}"
+            add_algo(ctx, src, sm.start(), raw, "py.rust.rustcrypto", functions=["sign", "verify"])
+            found_slh = True
+        if not found_slh:
+            add_algo(ctx, src, 0, "SLH-DSA-SHA2-128s", "py.rust.rustcrypto", functions=["sign", "verify"])
+
     # openssl crate
-    for m in re.finditer(r"\bMessageDigest\s*::\s*(md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_512|blake2b512|blake2s256)\s*\(", masked):
-        name = {"md5": "MD5", "sha1": "SHA-1", "sha224": "SHA-224", "sha256": "SHA-256",
-                "sha384": "SHA-384", "sha512": "SHA-512", "sha3_256": "SHA3-256",
-                "sha3_512": "SHA3-512", "blake2b512": "BLAKE2b-512", "blake2s256": "BLAKE2s-256"}[m.group(1)]
+    _md_map = {
+        "md5": "MD5", "sha1": "SHA-1", "sha224": "SHA-224", "sha256": "SHA-256",
+        "sha384": "SHA-384", "sha512": "SHA-512", "sha3_224": "SHA3-224",
+        "sha3_256": "SHA3-256", "sha3_384": "SHA3-384", "sha3_512": "SHA3-512",
+        "shake_128": "SHAKE128", "shake_256": "SHAKE256", "shake128": "SHAKE128",
+        "shake256": "SHAKE256", "blake2b512": "BLAKE2b-512", "blake2s256": "BLAKE2s-256",
+    }
+    for m in re.finditer(r"\bMessageDigest\s*::\s*(md5|sha1|sha224|sha256|sha384|sha512|sha3_?224|sha3_?256|sha3_?384|sha3_?512|shake_?128|shake_?256|blake2b512|blake2s256)\s*\(", masked):
+        fn = m.group(1).lower()
+        name = _md_map.get(fn)
+        if name is None:
+            if "shake" in fn:
+                name = "SHAKE128" if "128" in fn else "SHAKE256"
+            elif "sha3" in fn:
+                name = "SHA3-" + ("".join(ch for ch in fn if ch.isdigit())[-3:])
+            else:
+                continue
         add_algo(ctx, src, m.start(), name, "py.rust.openssl", functions=["digest"])
-    for m in re.finditer(r"\bCipher\s*::\s*(aes_128_cbc|aes_192_cbc|aes_256_cbc|aes_128_gcm|aes_256_gcm|chacha20_poly1305|des_ede3_cbc|des_cbc|rc4|aes_128_ecb|aes_256_ecb)\s*\(", masked):
+    for m in re.finditer(r"\b(?:pub\s+)?fn\s+(shake_?128|shake_?256)\s*\(", masked):
+        add_algo(ctx, src, m.start(), "SHAKE128" if "128" in m.group(1) else "SHAKE256",
+                 "py.rust.openssl", functions=["digest"])
+    for m in re.finditer(r"\b(?:Nid|Id|KeyType)\s*::\s*(SHAKE128|SHAKE256|SHA3_224|SHA3_256|SHA3_384|SHA3_512|CMAC|HMAC)\b", masked):
+        tok = m.group(1)
+        raw = {"SHAKE128": "SHAKE128", "SHAKE256": "SHAKE256", "SHA3_224": "SHA3-224",
+               "SHA3_256": "SHA3-256", "SHA3_384": "SHA3-384", "SHA3_512": "SHA3-512",
+               "CMAC": "CMAC", "HMAC": "HMAC"}[tok]
+        add_algo(ctx, src, m.start(), raw, "py.rust.openssl",
+                 functions=["digest"] if raw.startswith(("SHAKE", "SHA3")) else ["tag"])
+    for m in re.finditer(r"\b(?:PKey\s*::\s*cmac|EVP_PKEY_CMAC|CMAC_CTX|CMAC_Init)\b", masked):
+        add_algo(ctx, src, m.start(), "CMAC", "py.rust.openssl", functions=["tag"])
+        break
+    for m in re.finditer(r"\b(argon2d|argon2i|argon2id)\s*\(", masked):
+        tok = m.group(1)
+        add_algo(ctx, src, m.start(), {"argon2d": "Argon2d", "argon2i": "Argon2i",
+                                       "argon2id": "Argon2id"}[tok],
+                 "py.rust.openssl", functions=["keyderive"])
+    for lit in src.literals:
+        vu = lit.value.strip().upper()
+        if vu in ("ARGON2D", "ARGON2I", "ARGON2ID"):
+            add_algo(ctx, src, lit.start, {"ARGON2D": "Argon2d", "ARGON2I": "Argon2i",
+                                           "ARGON2ID": "Argon2id"}[vu],
+                     "py.rust.openssl", functions=["keyderive"])
+    if re.search(r"\b(?:EcKey|EcGroup|EcPoint|EcPointRef|EcdsaSig|EcdsaSigRef)\b", masked):
+        em = re.search(r"\b(?:EcdsaSig|EcdsaSigRef|EcKey|EcGroup)\b", masked)
+        if re.search(r"\b(?:EcdsaSig|EcdsaSigRef|Nid::|from_curve_name|EcKey::generate|sign|verify)\b", masked):
+            add_algo(ctx, src, em.start() if em else 0, "ECDSA", "py.rust.openssl",
+                     functions=["sign", "verify"])
+        if "/derive" in str(getattr(src, "path", "")).lower() or re.search(r"\b(?:Deriver|EVP_PKEY_derive|derive_to_vec|derive\(|agree)\b", masked):
+            dm = re.search(r"\b(?:EcKey|EcGroup|Deriver)\b", masked)
+            add_algo(ctx, src, dm.start() if dm else 0, "ECDH", "py.rust.openssl", functions=["keyderive"])
+    if re.search(r"\b(?:Dh\s*::\s*params_from_pem|set_tmp_dh|FFDHE_|EVP_PKEY_DH)\b", masked):
+        dm = re.search(r"\b(?:Dh\s*::\s*params_from_pem|set_tmp_dh|FFDHE_|EVP_PKEY_DH)\b", masked)
+        add_algo(ctx, src, dm.start() if dm else 0, "DH", "py.rust.openssl", functions=["keyderive"])
+    _seen_rust_tls: set[tuple[int, str]] = set()
+    for lit in src.literals:
+        v = lit.value.strip()
+        if not v or len(v) > 2048 or "-----BEGIN" in v:
+            continue
+        if not re.search(r"(?:TLS_|SSL_|ECDHE|DHE|ECDH|AES\d|CHACHA20|RC4|3DES|DES_CBC)", v):
+            continue
+        for suite in parse_openssl_cipher_list(v):
+            for part in suite.get("parts", []):
+                if not part or (lit.start, part) in _seen_rust_tls:
+                    continue
+                _seen_rust_tls.add((lit.start, part))
+                add_algo(ctx, src, lit.start, part, "py.rust.openssl",
+                         functions=["keyderive"] if part in ("ECDH", "DH", "X25519") else None)
+    for m in re.finditer(r"\bCipher\s*::\s*(aes_(\d{3})_(ecb|cbc|ctr|gcm|ccm|ofb|cfb1|cfb8|cfb128|cfb|xts|ocb|wrap|wrap_pad)|chacha20_poly1305|des_ede3_cbc|des_cbc|rc4|aes_128_ige|aes_256_ige)\s*\(", masked):
         fn = m.group(1)
-        if fn.startswith("aes_"):
+        if fn.startswith("aes_") and "_" in fn:
             parts = fn.split("_")
-            raw = f"AES-{parts[1]}-{parts[2].upper()}"
+            if parts[-1] == "ige":
+                continue
+            bits = parts[1]
+            mode = "_".join(parts[2:])
+            mmode = {"cfb1": "CFB", "cfb8": "CFB", "cfb128": "CFB", "cfb": "CFB",
+                     "wrap_pad": "WRAP"}.get(mode, mode.upper())
+            raw = f"AES-{bits}-{mmode}"
         elif fn == "chacha20_poly1305":
             raw = "ChaCha20-Poly1305"
         elif fn == "des_ede3_cbc":
             raw = "3DES-CBC"
         elif fn == "des_cbc":
             raw = "DES-CBC"
-        elif fn == "rc4":
-            raw = "RC4"
         else:
-            raw = fn
+            raw = "RC4"
         add_algo(ctx, src, m.start(), raw, "py.rust.openssl", functions=["encrypt", "decrypt"])
     for m in re.finditer(r"\bRsa\s*::\s*generate\s*\(", masked):
         args, _, _ = call_args(src, m.end() - 1)

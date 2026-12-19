@@ -407,7 +407,7 @@ def _meta_from_webcrypto_alg(alg: dict[str, Any], method: str, functions: str | 
 
 def _detect_webcrypto(ctx: DetectionContext, src, consts: dict[str, str]) -> None:
     masked = src.masked
-    for m in re.finditer(r"\bsubtle\s*\.\s*(\w+)\s*\(", masked):
+    for m in re.finditer(r"\b(?:subtle|webCrypto)\s*\.\s*(\w+)\s*\(", masked):
         method = m.group(1)
         if method not in WEBCRYPTO_METHODS:
             continue
@@ -698,38 +698,94 @@ def _detect_js_libraries(ctx: DetectionContext, src, namespaces: dict[str, str],
         if raw:
             add_algo(ctx, src, m.start(), raw, "py.js.nacl")
 
-    # @noble imports
-    for local, (mod, orig) in named.items():
-        if not mod.startswith("@noble/"):
-            continue
+    # @noble imports (hashes, ciphers, curves, post-quantum)
+    def _noble_add(local: str, mod: str, orig: str, pos: int) -> None:
+        lo = orig.lower()
         if mod.startswith("@noble/hashes"):
             dig = registry._canonical_digest_from_name(orig)
             if dig:
-                for m in re.finditer(rf"\b{re.escape(local)}\s*\(", masked):
-                    add_algo(ctx, src, m.start(), dig, "py.js.noble", functions=["digest"])
+                add_algo(ctx, src, pos, dig, "py.js.noble", functions=["digest"])
+        elif mod.startswith("@noble/post-quantum"):
+            raw = None
+            if "ml_kem" in lo or "mlkem" in lo:
+                sm = re.search(r"(512|768|1024)", lo)
+                raw = f"ML-KEM-{sm.group(1) if sm else '768'}"
+            elif "ml_dsa" in lo or "mldsa" in lo:
+                sm = re.search(r"(44|65|87)", lo)
+                raw = f"ML-DSA-{sm.group(1) if sm else '65'}"
+            elif "slh_dsa" in lo or "slhdsa" in lo:
+                raw = "SLH-DSA-SHA2-128s"
+            if raw:
+                add_algo(ctx, src, pos, raw, "py.js.noble", functions=["keygen"])
         elif mod.startswith("@noble/ciphers"):
-            for m in re.finditer(rf"\b{re.escape(local)}\s*\(", masked):
-                raw = None
-                if "chacha" in orig.lower():
-                    raw = "ChaCha20-Poly1305" if "poly1305" in orig.lower() else "ChaCha20"
-                elif "salsa" in orig.lower():
-                    raw = "Salsa20"
-                elif "aes" in orig.lower() or "gcm" in orig.lower():
-                    raw = "AES-GCM"
-                if raw:
-                    add_algo(ctx, src, m.start(), raw, "py.js.noble", functions=["encrypt", "decrypt"])
+            modlow = mod.lower()
+            if "chacha" in lo or "chacha" in modlow:
+                if "poly1305" in lo or "poly1305" in modlow:
+                    raw = "XChaCha20-Poly1305" if "xchacha" in lo or "xchacha" in modlow else "ChaCha20-Poly1305"
+                else:
+                    raw = "XChaCha20" if "xchacha" in lo or "xchacha" in modlow else "ChaCha20"
+                add_algo(ctx, src, pos, raw, "py.js.noble", functions=["encrypt", "decrypt"])
+            elif "salsa" in lo or "salsa" in modlow:
+                raw = "XSalsa20-Poly1305" if "poly1305" in lo or "poly1305" in modlow else "Salsa20"
+                add_algo(ctx, src, pos, raw, "py.js.noble", functions=["encrypt", "decrypt"])
+            elif lo in ("unsafe", "utils"):
+                return
+            elif "aeskw" in lo or "aes_kw" in lo or "kw" in lo:
+                meta = registry.canonicalize_algorithm("AES")
+                meta.update({"name": "AES-WRAP", "primitive": "key-wrap", "mode": None})
+                add_algo(ctx, src, pos, None, "py.js.noble", meta=meta,
+                         functions=["encrypt", "decrypt"])
+            elif "aes" in lo or "aes" in modlow or any(x in lo for x in ("gcm", "cbc", "ctr", "cfb", "ofb", "ocb", "ccm", "siv", "eax")):
+                mode = None
+                for cand in ("gcm", "cbc", "ctr", "cfb", "ofb", "ocb", "ccm", "siv", "eax"):
+                    if cand in lo or cand in modlow:
+                        mode = cand
+                        break
+                if mode in ("gcm", "cbc", "ctr", "cfb", "ofb", "ocb", "ccm"):
+                    add_algo(ctx, src, pos, f"AES-{mode.upper()}", "py.js.noble",
+                             functions=["encrypt", "decrypt"])
+                elif mode in ("siv", "eax"):
+                    meta = registry.canonicalize_algorithm("AES")
+                    meta.update({"name": f"AES-{mode.upper()}", "primitive": "ae" if mode == "eax" else "block-cipher",
+                                 "mode": "other"})
+                    add_algo(ctx, src, pos, None, "py.js.noble", meta=meta,
+                             functions=["encrypt", "decrypt"])
+                else:
+                    add_algo(ctx, src, pos, "AES", "py.js.noble", functions=["encrypt", "decrypt"])
         elif mod.startswith("@noble/curves"):
-            for m in re.finditer(rf"\b{re.escape(local)}\b", masked):
-                lo = orig.lower()
-                if "ed25519" in lo:
-                    add_algo(ctx, src, m.start(), "Ed25519", "py.js.noble")
-                elif "ed448" in lo:
-                    add_algo(ctx, src, m.start(), "Ed448", "py.js.noble")
-                elif "x25519" in lo:
-                    add_algo(ctx, src, m.start(), "X25519", "py.js.noble")
-                elif "p256" in lo or "p384" in lo or "p521" in lo or "secp256k1" in lo or "k256" in lo:
-                    curve = {"p256": "P-256", "p384": "P-384", "p521": "P-521", "k256": "secp256k1"}.get(lo, lo)
-                    add_algo(ctx, src, m.start(), "ECDSA", "py.js.noble", curve=curve)
+            raw = None
+            curve = None
+            if "ed25519" in lo:
+                raw = "Ed25519"
+            elif "ed448" in lo:
+                raw = "Ed448"
+            elif "x25519" in lo:
+                raw = "X25519"
+            elif "x448" in lo:
+                raw = "X448"
+            elif "brainpoolp256" in lo:
+                raw, curve = "ECDSA", "brainpoolP256r1"
+            elif "brainpoolp384" in lo:
+                raw, curve = "ECDSA", "brainpoolP384r1"
+            elif "brainpoolp512" in lo:
+                raw, curve = "ECDSA", "brainpoolP512r1"
+            elif "p256" in lo or "p384" in lo or "p521" in lo or "secp256k1" in lo or "k256" in lo:
+                curve = {"p256": "P-256", "p384": "P-384", "p521": "P-521", "k256": "secp256k1"}.get(lo, lo)
+                raw = "ECDSA"
+            if raw:
+                add_algo(ctx, src, pos, raw, "py.js.noble", curve=curve)
+
+    for local, (mod, orig) in named.items():
+        if not mod.startswith("@noble/"):
+            continue
+        m_use = re.search(rf"\b{re.escape(local)}\b", masked)
+        _noble_add(local, mod, orig, m_use.start() if m_use else 0)
+    # `export { ml_kem768 } from '@noble/post-quantum/ml-kem.js'` and similar re-exports
+    for em in re.finditer(r"\bexport\s*\{([^}]*)\}\s*from\s*['\"](@noble/[^'\"]+)['\"]", text):
+        for part in em.group(1).split(","):
+            orig = part.strip().split(" as ")[0].strip()
+            if orig:
+                _noble_add(orig, em.group(2), orig, em.start())
 
     # scrypt-js, argon2, pbkdf2, elliptic, jsrsasign, node-rsa, jsencrypt, sjcl
     for m in re.finditer(r"\b(?:scrypt|scryptSync|syncScrypt)\s*\(", masked):
@@ -758,12 +814,161 @@ def _detect_js_libraries(ctx: DetectionContext, src, namespaces: dict[str, str],
         add_algo(ctx, src, m.start(), alg, "py.js.other", key_size=bits, functions=["keygen"])
     for m in re.finditer(r"\bnew\s+(?:NodeRSA|JSEncrypt)\s*\(", masked):
         add_algo(ctx, src, m.start(), "RSA", "py.js.other")
-    for m in re.finditer(r"\bsjcl\s*\.\s*(encrypt|decrypt|hash\s*\.\s*sha256|misc\s*\.\s*pbkdf2)\s*\(", masked):
-        fn = m.group(1)
-        raw = "AES-256-CBC" if "encrypt" in fn or "decrypt" in fn else ("SHA-256" if "sha256" in fn else "PBKDF2")
-        add_algo(ctx, src, m.start(), raw, "py.js.other")
+    # SJCL is handled comprehensively in _detect_js_crypto_implementations()
+    # (including its custom primitives and namespace layout).
     for m in re.finditer(r"\b(?:jose|jwt)\s*\.\s*(?:sign|verify|encode|decode)\s*\(", masked):
         pass
+
+
+_JS_IDENT_ALGO_PATTERNS = (
+    ("tripledes", "3DES"), ("desede", "3DES"), ("3des", "3DES"),
+    ("blowfish", "Blowfish"), ("cast5", "CAST5"), ("twofish", "Twofish"),
+    ("chacha20poly1305", "ChaCha20-Poly1305"), ("xchacha20poly1305", "XChaCha20-Poly1305"),
+    ("chacha20", "ChaCha20"), ("salsa20", "Salsa20"), ("rc4", "RC4"),
+    ("cmac", "CMAC"), ("hkdf", "HKDF"), ("pbkdf2", "PBKDF2"),
+    ("scrypt", "scrypt"), ("argon2", "Argon2id"), ("ripemd160", "RIPEMD-160"),
+    ("sha3_512", "SHA3-512"), ("sha3512", "SHA3-512"),
+    ("sha3_256", "SHA3-256"), ("sha3256", "SHA3-256"),
+    ("sha512", "SHA-512"), ("sha384", "SHA-384"), ("sha256", "SHA-256"),
+    ("sha224", "SHA-224"), ("sha1", "SHA-1"), ("md5", "MD5"),
+)
+
+_JS_FILE_STEM_ALGOS = {
+    "aes": "AES", "des": "DES", "tripledes": "3DES", "blowfish": "Blowfish",
+    "cast5": "CAST5", "twofish": "Twofish", "rc4": "RC4", "chacha20": "ChaCha20",
+    "chacha20poly1305": "ChaCha20-Poly1305", "salsa20": "Salsa20", "cmac": "CMAC",
+    "hkdf": "HKDF", "pbkdf2": "PBKDF2", "scrypt": "scrypt", "argon2": "Argon2id",
+    "argon2id": "Argon2id", "sha1": "SHA-1", "sha224": "SHA-224", "sha256": "SHA-256",
+    "sha384": "SHA-384", "sha512": "SHA-512", "sha3_226": "SHA3-256",
+    "sha3_256": "SHA3-256", "sha3_512": "SHA3-512", "md5": "MD5", "ripemd160": "RIPEMD-160",
+}
+
+_JS_ENUM_ALGOS = {
+    "symmetric": {
+        "tripledes": "3DES", "cast5": "CAST5", "blowfish": "Blowfish", "twofish": "Twofish",
+        "aes128": "AES", "aes192": "AES", "aes256": "AES",
+    },
+    "hash": {
+        "md5": "MD5", "sha1": "SHA-1", "ripemd": "RIPEMD-160", "sha224": "SHA-224",
+        "sha256": "SHA-256", "sha384": "SHA-384", "sha512": "SHA-512",
+        "sha3_256": "SHA3-256", "sha3_512": "SHA3-512",
+    },
+    "publicKey": {
+        "rsa": "RSA", "dsa": "DSA", "elgamal": "ElGamal", "ecdsa": "ECDSA", "ecdh": "ECDH",
+        "ed25519": "Ed25519", "ed448": "Ed448", "x25519": "X25519", "x448": "X448",
+        "mldsa65Ed25519": "Composite-ML-DSA", "mlkem768X25519": "Composite-ML-KEM",
+    },
+    "s2k": {"argon2": "Argon2id"},
+}
+
+
+def _js_algo_from_identifier(name: str) -> str | None:
+    if not name:
+        return None
+    compact = re.sub(r"[^a-z0-9]", "", name.lower())
+    # EC cipher token "des" needs word/name boundaries; "descriptor" etc. must not match.
+    for tok, raw in _JS_IDENT_ALGO_PATTERNS:
+        if tok == "sha1":
+            if compact == "sha1" or compact.startswith("sha1") or compact.endswith("sha1"):
+                return raw
+            continue
+        if tok == "des":
+            continue
+        if tok in compact:
+            return raw
+    if compact == "des" or re.match(r"^des(?:$|[A-Z_])", name):
+        return "DES"
+    if re.match(r"^aes(?:$|[A-Z_])", name) or compact in ("aes", "aes128", "aes192", "aes256"):
+        return "AES"
+    return None
+
+
+def _detect_js_crypto_implementations(ctx: DetectionContext, src, namespaces: dict[str, str],
+                                      named: dict[str, tuple[str, str]], consts: dict[str, str]) -> None:
+    """Detect self-contained JS crypto implementations (SJCL, OpenPGP.js, etc.)."""
+    masked = src.masked
+    text = src.text
+    emitted: set[str] = set()
+
+    def emit(raw: str, pos: int = 0, rule: str = "py.js.other", functions: list[str] | None = None,
+             mode: str | None = None) -> None:
+        if not raw or raw in emitted:
+            return
+        emitted.add(raw)
+        add_algo(ctx, src, pos, raw, rule, functions=functions, mode=mode)
+
+    # --- SJCL namespace ----------------------------------------------------
+    if "sjcl" in masked:
+        specs = (
+            (r"\bsjcl\s*\.\s*cipher\s*\.\s*aes\b", "AES"),
+            (r"\bsjcl\s*\.\s*(?:encrypt|decrypt)\s*\(", "AES"),
+            (r"\bsjcl\s*\.\s*mode\s*\.\s*ccm\b", "AES-CCM"),
+            (r"\bsjcl\s*\.\s*mode\s*\.\s*gcm\b", "AES-GCM"),
+            (r"\bsjcl\s*\.\s*mode\s*\.\s*cbc\b", "AES-CBC"),
+            (r"\bsjcl\s*\.\s*mode\s*\.\s*ctr\b", "AES-CTR"),
+            (r"\bsjcl\s*\.\s*mode\s*\.\s*ocb2\b", "AES-OCB"),
+            (r"\bsjcl\s*\.\s*hash\s*\.\s*sha1\b", "SHA-1"),
+            (r"\bsjcl\s*\.\s*hash\s*\.\s*sha256\b", "SHA-256"),
+            (r"\bsjcl\s*\.\s*hash\s*\.\s*sha512\b", "SHA-512"),
+            (r"\bsjcl\s*\.\s*hash\s*\.\s*ripemd160\b", "RIPEMD-160"),
+            (r"\bsjcl\s*\.\s*misc\s*\.\s*hmac\b", "HMAC-SHA-256"),
+            (r"\bsjcl\s*\.\s*misc\s*\.\s*(?:pbkdf2|cachedPbkdf2)\b", "PBKDF2"),
+            (r"\bsjcl\s*\.\s*misc\s*\.\s*scrypt\b", "scrypt"),
+            (r"\bsjcl\s*\.\s*misc\s*\.\s*hkdf\b", "HKDF"),
+            (r"\bsjcl\s*\.\s*ecc\s*\.\s*ecdsa\b", "ECDSA"),
+            (r"\bsjcl\s*\.\s*ecc\s*\.\s*elGamal\b", "ECDH"),
+        )
+        for pat, raw in specs:
+            m = re.search(pat, masked)
+            if m:
+                emit(raw, m.start(), functions=["digest"] if raw.startswith(("SHA", "MD5", "RIPEMD")) else None)
+
+    # --- Classic function/class declarations named after algorithms --------
+    for m in re.finditer(r"\b(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)", masked):
+        raw = _js_algo_from_identifier(m.group(1))
+        if raw:
+            emit(raw, m.start(), functions=["digest"] if raw.startswith(("SHA", "MD5", "RIPEMD")) else None)
+
+    # --- File basenames of self-contained cipher/hash implementations ------
+    # Emit after declarations so the finding points at real code rather than the
+    # first comment/license line of the file.
+    stem = src.path.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+    stem_raw = _JS_FILE_STEM_ALGOS.get(stem)
+    if stem_raw and stem_raw not in emitted:
+        code_pos = 0
+        for _ln in src.lines:
+            _st = _ln.strip()
+            if _st and not _st.startswith(("//", "/*", "*", "*/")):
+                _idx = text.find(_ln)
+                code_pos = _idx if _idx >= 0 else 0
+                break
+        emitted.add(stem_raw)
+        add_algo(ctx, src, code_pos, stem_raw, "py.js.other",
+                 functions=["digest"] if stem_raw.startswith(("SHA", "MD5", "RIPEMD")) else None)
+
+    # --- OpenPGP.js-style algorithm enums ----------------------------------
+    for m in re.finditer(r"\benums\s*\.\s*(symmetric|hash|publicKey|s2k)\s*\.\s*([A-Za-z0-9_]+)", masked):
+        grp, tok = m.group(1), m.group(2)
+        raw = _JS_ENUM_ALGOS.get(grp, {}).get(tok)
+        if raw:
+            emit(raw, m.start(), rule="py.js.other",
+                 functions=["digest"] if raw.startswith(("SHA", "MD5", "RIPEMD")) else None)
+
+    # --- Hash wrapper calls with algorithm string literals -----------------
+    for m in re.finditer(r"\b(?:nodeHash|nobleHash|createHash)\s*\(\s*['\"]([^'\"]+)['\"]", text):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        if text[ls:m.start()].lstrip().startswith(("//", "/*", "*")):
+            continue
+        dig = registry._canonical_digest_from_name(m.group(1))
+        if dig:
+            emit(dig, m.start(), rule="py.js.other", functions=["digest"])
+
+    # --- Dynamic / package imports of Argon2 -------------------------------
+    for m in re.finditer(r"(?:import|require)\s*\(\s*['\"](argon2(?:id)?)['\"]|from\s+['\"](argon2(?:id)?)['\"]", text):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        if text[ls:m.start()].lstrip().startswith(("//", "/*", "*")):
+            continue
+        emit("Argon2id", m.start(), functions=["keyderive"])
 
 
 # ---------------------------------------------------------------------------
@@ -916,6 +1121,9 @@ def detect_javascript(ctx: DetectionContext, src) -> None:
 
     crypto_ns = {local for local, mod in namespaces.items() if mod in ("crypto", "node:crypto")}
     crypto_ns.add("crypto")
+    # Adapter-style Node crypto handles (e.g. OpenPGP.js cryptoProviders.getNodeCrypto())
+    for _nm in re.finditer(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^\n;]*getNodeCrypto\s*\(\s*\)", src.text):
+        crypto_ns.add(_nm.group(1))
     # direct namespace calls
     for local in sorted(crypto_ns):
         for m in re.finditer(rf"\b{re.escape(local)}\s*\.\s*([A-Za-z_$][\w$]*)\s*\(", masked):
@@ -942,6 +1150,7 @@ def detect_javascript(ctx: DetectionContext, src) -> None:
     _detect_jose(ctx, src, consts)
     _detect_jsonwebtoken(ctx, src, namespaces, named, consts)
     _detect_js_libraries(ctx, src, namespaces, named, consts)
+    _detect_js_crypto_implementations(ctx, src, namespaces, named, consts)
     _detect_js_tls(ctx, src, consts)
 
     # --- PQC libs (liboqs-node, oqs, mlkem) ---------------------------------

@@ -60,11 +60,14 @@ def detect_java(ctx: DetectionContext, src) -> None:
     masked = src.masked
     text = src.text
     consts = const_strings(src)
+    int_consts = {m.group(1): int(m.group(2)) for m in re.finditer(
+        r"\b([A-Z][A-Z0-9_]{2,})\s*=\s*(\d{3,5})\b", text
+    )}
     is_bc = "bouncycastle" in text.lower()
 
     # --- JCA factories -------------------------------------------------------
     for m in re.finditer(
-        r"\b(Cipher|MessageDigest|Signature|KeyPairGenerator|KeyGenerator|KeyAgreement|Mac|SecretKeyFactory|SSLContext|KeyStore|AlgorithmParameters)\s*\.\s*getInstance\s*\(",
+        r"\b(Cipher|MessageDigest|Signature|KeyPairGenerator|KeyGenerator|KeyAgreement|Mac|SecretKeyFactory|SSLContext|KeyStore|AlgorithmParameters|KeyFactory)\s*\.\s*getInstance\s*\(",
         masked,
     ):
         cls = m.group(1)
@@ -84,12 +87,36 @@ def detect_java(ctx: DetectionContext, src) -> None:
             add_algo(ctx, src, m.start(), alg, "py.java.jca.signature",
                      functions=["sign", "verify"], symbol=f"Signature.getInstance({alg!r})")
         elif cls == "KeyPairGenerator":
-            bits = find_int(tail, [r"initialize\s*\(\s*(\d{3,4})\s*\)", r"(\d{3,4})"])
-            cm = re.search(r"ECGenParameterSpec\s*\(\s*[\"']([^\"']+)[\"']", tail) or re.search(
+            window = text[end:min(len(text), end + 360)]
+            bits = find_int(window, [
+                r"\.initialize\s*\(\s*(\d{3,4})\b",
+                r"(?:RSA|DSA)KeyGenParameterSpec\s*\(\s*(\d{3,4})\b",
+            ])
+            if bits is None:
+                spec_m = re.search(r"(?:RSA|DSA)KeyGenParameterSpec\s*\(([^)]*)\)", window)
+                if spec_m:
+                    for ident in re.findall(r"\b([A-Z][A-Z0-9_]{2,})\b", spec_m.group(1)):
+                        if ident in int_consts:
+                            bits = int_consts[ident]
+                            break
+            if bits is None:
+                init_m = re.search(r"\.initialize\s*\(([^)]*)\)", window)
+                if init_m:
+                    for ident in re.findall(r"\b([A-Z][A-Z0-9_]{2,})\b", init_m.group(1)):
+                        if ident in int_consts:
+                            bits = int_consts[ident]
+                            break
+            if bits is not None and alg.upper() in ("RSA", "DSA", "DH") and bits < 512:
+                bits = None
+            cm = re.search(r"ECGenParameterSpec\s*\(\s*[\"']([^\"']+)[\"']", window) or re.search(
                 r"StandardCharsets|secp256r1|NistP256|ECNamedCurveTable|getByName\s*\(\s*[\"']([^\"']+)",
-                tail,
+                window,
             )
             curve = cm.group(1) if cm else None
+            if curve is None:
+                cm2 = re.search(r"ECGenParameterSpec\s*\(\s*([A-Z][A-Z0-9_]+)\s*\)", window)
+                if cm2 and consts.get(cm2.group(1)):
+                    curve = consts[cm2.group(1)]
             add_algo(ctx, src, m.start(), alg, "py.java.jca.keypairgenerator", key_size=bits,
                      curve=curve, functions=["keygen"], symbol=f"KeyPairGenerator.getInstance({alg!r})")
         elif cls == "KeyGenerator":
@@ -144,6 +171,9 @@ def detect_java(ctx: DetectionContext, src) -> None:
                 category="Key material", severity="info", confidence="high",
                 evidence_kind="call", location=make_location(src, m.start()),
             )
+        elif cls == "KeyFactory":
+            add_algo(ctx, src, m.start(), alg, "py.java.class.algorithm",
+                     symbol=f"KeyFactory.getInstance({alg!r})")
 
     # --- TLS protocol/cipher configuration -----------------------------------
     for m in re.finditer(r"\bsetEnabledProtocols\s*\(", masked):
@@ -167,12 +197,33 @@ def detect_java(ctx: DetectionContext, src) -> None:
                          severity="medium" if suite.get("weak") else "info")
     for m in re.finditer(r"\bHttpsURLConnection\s*\.\s*setDefaultHostnameVerifier\s*\(", masked) or []:
         pass
+    _verify_seen_lines: set[int] = set()
     for m in re.finditer(
         r"\bsetDefaultHostnameVerifier\s*\([^;]*?(?:->\s*true|NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER)|"
         r"\b(?:NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER|TrustAllStrategy|TrustAllX509TrustManager)\b|"
         r"\bsetDefaultHostnameVerifier\s*\(\s*\)",
         masked,
     ):
+        ls = masked.rfind("\n", 0, m.start()) + 1
+        le = masked.find("\n", m.start())
+        if le == -1:
+            le = len(masked)
+        line = masked[ls:le]
+        before = masked[ls:m.start()]
+        lineno = masked.count("\n", 0, ls) + 1
+        # imports/package lines and declarations of the insecure verifier class
+        # itself describe or implement an API, not a TLS configuration override.
+        if re.match(r"\s*(?:import|package)\s", line):
+            continue
+        if re.search(r"\b(?:class|interface|enum)\s+\w*\s*$", before):
+            continue
+        if re.search(r"\bstatic\s+final\s+[A-Za-z0-9_.<>]+\s+INSTANCE\s*=", before):
+            continue
+        if re.search(r"\bstatic\s+final\s+[A-Za-z0-9_.<>]+\s+INSTANCE\s*=", line):
+            continue
+        if lineno in _verify_seen_lines:
+            continue
+        _verify_seen_lines.add(lineno)
         ctx.add_finding(
             rule_id="py.java.tls.verify_bypass",
             message="Java hostname/certificate verification disabled",
@@ -189,6 +240,22 @@ def detect_java(ctx: DetectionContext, src) -> None:
             evidence_kind="call", location=make_location(src, m.start()),
             remediation="Use java.security.SecureRandom.",
         )
+
+    # --- SecureRandom -> PRNG (CBOMkit Java parity) ---------------------------
+    _sr = None
+    for _m in re.finditer(r"\b(?:java\.security\.)?SecureRandom\b", masked):
+        _ls = masked.rfind("\n", 0, _m.start()) + 1
+        _line = masked[_ls:masked.find("\n", _m.start()) if masked.find("\n", _m.start()) != -1 else len(masked)]
+        if re.match(r"\s*(?:import|package)\s", _line):
+            continue
+        _sr = _m
+        break
+    if _sr:
+        add_algo(ctx, src, _sr.start(), None, "py.java.class.algorithm",
+                 meta={"name": "PRNG", "primitive": "drbg", "oid": None, "family": None,
+                       "parameterSetIdentifier": None, "mode": None, "padding": None,
+                       "ellipticCurve": None, "digest": None, "key_size": None},
+                 functions=["generate"], symbol="SecureRandom")
 
     # --- BouncyCastle ---------------------------------------------------------
     if is_bc:
@@ -305,8 +372,24 @@ def detect_java(ctx: DetectionContext, src) -> None:
     for m in re.finditer(r"\b(?:class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", masked):
         cname = m.group(1)
         low = cname.lower()
-        if not any(tag in low for tag in ("hash", "cipher", "digest", "mac", "encrypt", "decrypt", "crypto", "algo", "provider")):
+        if not any(tag in low for tag in ("hash", "cipher", "digest", "mac", "encrypt", "decrypt", "crypto", "algo", "provider")) and low not in (
+            "aes", "des", "desede", "blowfish", "aria", "camellia", "idea", "seed", "rc2", "rc4",
+            "twofish", "cast5", "sm4", "chacha20", "serpent", "xtea", "tea", "skipjack", "noekeon",
+        ):
             continue
+        # NTLM/custom HMAC implementation classes such as HMACMD5 / HMACSHA256.
+        if "hmac" in low:
+            _hmac_handled = False
+            for _tag, _dig in (("sha3512", "SHA3-512"), ("sha3256", "SHA3-256"), ("sha512", "SHA-512"),
+                               ("sha384", "SHA-384"), ("sha256", "SHA-256"), ("sha224", "SHA-224"),
+                               ("sha1", "SHA-1"), ("md5", "MD5")):
+                if _tag in low:
+                    add_algo(ctx, src, m.start(), f"HMAC-{_dig}", "py.java.class.algorithm",
+                             digest=_dig, functions=["tag"])
+                    _hmac_handled = True
+                    break
+            if _hmac_handled:
+                continue
         for tok, raw in _CLASS_TOKENS:
             if tok in low:
                 # avoid "des" matching "descriptor"/"mode" etc: require boundary-ish substring
@@ -329,6 +412,16 @@ def detect_java(ctx: DetectionContext, src) -> None:
             fn = ["digest"] if meta.get("primitive") == "hash" else None
             add_algo(ctx, src, lit.start, None, "py.java.class.algorithm", meta=meta, functions=fn)
 
+    # --- SHA3 enum constants and SASL DIGEST-MD5 mechanism references -------
+    for m in re.finditer(r"\bSHA3_(224|256|384|512)\b", masked):
+        add_algo(ctx, src, m.start(), f"SHA3-{m.group(1)}", "py.java.class.algorithm",
+                 functions=["digest"])
+    for lit in src.literals:
+        v = lit.value.strip()
+        if re.search(r"\bDIGEST-MD5\b", v, re.I):
+            add_algo(ctx, src, lit.start, "MD5", "py.java.class.algorithm", functions=["digest"])
+            break
+
     # --- PQC / hybrid algorithm literals (new JCA named parameter specs) -------
     for lit in src.literals:
         v = lit.value.strip()
@@ -339,10 +432,60 @@ def detect_java(ctx: DetectionContext, src) -> None:
         elif re.fullmatch(r"SLH-DSA-[A-Za-z0-9-]+", v):
             add_algo(ctx, src, lit.start, v.upper(), "py.java.class.algorithm", functions=["sign", "verify"])
         elif v.upper() in ("X25519MLKEM768", "X25519MLKEM1024", "SECP256R1MLKEM768"):
-            add_algo(ctx, src, lit.start, "X25519", "py.java.class.algorithm", functions=["keyderive"])
+            if "SECP256R1" in v.upper():
+                add_algo(ctx, src, lit.start, "ECDH", "py.java.class.algorithm",
+                         curve="P-256", functions=["keyderive"])
+            else:
+                add_algo(ctx, src, lit.start, "X25519", "py.java.class.algorithm", functions=["keyderive"])
             size = "1024" if "1024" in v else "768"
             add_algo(ctx, src, lit.start, f"ML-KEM-{size}", "py.java.class.algorithm", functions=["keyderive"])
             add_algo(ctx, src, lit.start, "combiner", "py.java.class.algorithm", functions=["keyderive"])
+        elif re.fullmatch(r"[A-Za-z0-9-]+(?:/[A-Za-z0-9]+){2}", v):
+            meta = registry.canonicalize_algorithm(v)
+            if meta.get("family") or meta.get("oid") or meta.get("primitive") or meta.get("mode"):
+                add_algo(ctx, src, lit.start, None, "py.java.jca.cipher", meta=meta,
+                         functions=["encrypt", "decrypt"])
+
+    # --- algorithm enum constants and TLS cipher-suite literals -------------
+    _JAVA_ALG_CONST = {
+        "CHACHA20POLY1305": "ChaCha20-Poly1305", "CHACHA20_POLY1305": "ChaCha20-Poly1305",
+        "CHACHA20": "ChaCha20", "RC4": "RC4", "ARCFOUR": "RC4",
+        "TRIPLE_DES": "3DES", "TRIPLEDES": "3DES", "DESEDE": "3DES", "3DES": "3DES",
+        "DES": "DES", "DES_CBC": "DES-CBC", "DES_EDE3_CBC": "3DES-CBC", "DES_EDE_CBC": "3DES-CBC",
+        "AES": "AES", "AES_CBC": "AES-CBC", "AES_GCM": "AES-GCM", "AES_CCM": "AES-CCM",
+        "AES_128_CBC": "AES-128-CBC", "AES_192_CBC": "AES-192-CBC", "AES_256_CBC": "AES-256-CBC",
+        "AES_128_GCM": "AES-128-GCM", "AES_192_GCM": "AES-192-GCM", "AES_256_GCM": "AES-256-GCM",
+        "AES_128_CCM": "AES-128-CCM", "AES_256_CCM": "AES-256-CCM",
+        "AES_128_ECB": "AES-128-ECB", "AES_256_ECB": "AES-256-ECB",
+    }
+    for m in re.finditer(r"\b(?:Encryption|CipherSuite|CipherAlgorithm|Cipher)\s*\.\s*([A-Z][A-Z0-9_]+)\b", masked):
+        raw = _JAVA_ALG_CONST.get(m.group(1))
+        if raw:
+            add_algo(ctx, src, m.start(), raw, "py.java.class.algorithm",
+                     functions=["encrypt", "decrypt"] if raw not in ("RC4",) or raw == "RC4" else None)
+    _seen_java_suite: set[tuple[int, str]] = set()
+    for lit in src.literals:
+        v = lit.value.strip()
+        if not v or len(v) > 128 or any(ch in v for ch in (" ", ":", "/", ",")):
+            continue
+        v0 = re.sub(r"\+(?:TLS|SSL)[0-9A-Za-z.]+$", "", v)
+        # Real cipher-suite names are uppercase tokens containing '_' or '-';
+        # reject arbitrary literals/"destroySession" that merely start with a
+        # short algorithm prefix such as "DES".
+        if v0 != v0.upper() or not any(ch in v0 for ch in ("_", "-")):
+            continue
+        if not re.match(r"^(?:TLS_|SSL_|EXP-)?(?:ECDHE|DHE|ECDH|DH|EDH|RSA|PSK|SRP|AES|CHACHA|RC4|3DES|DES|CAMELLIA|ARIA|NULL)", v0):
+            continue
+        suite = parse_tls_cipher_suite(v0)
+        parts = suite.get("parts", [])
+        if not parts:
+            continue
+        for part in parts:
+            if not part or (lit.start, part) in _seen_java_suite:
+                continue
+            _seen_java_suite.add((lit.start, part))
+            add_algo(ctx, src, lit.start, part, "py.java.class.algorithm",
+                     functions=["keyderive"] if part in ("ECDH", "DH", "X25519") else None)
 
     # --- imports finding ------------------------------------------------------
     for m in re.finditer(r"^\s*import\s+(javax\.crypto|java\.security|org\.bouncycastle|com\.nimbusds|io\.jsonwebtoken|com\.auth0\.jwt)\b", masked, re.M):

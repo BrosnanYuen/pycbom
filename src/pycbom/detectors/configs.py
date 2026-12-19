@@ -92,7 +92,16 @@ def _add_cipher_list(ctx: DetectionContext, path: str, line: int, value: str, sy
         for part in parts:
             meta = registry.canonicalize_algorithm(part)
             add_algo_from_meta(ctx, meta, path, line, symbol, rule_id)
-    weak = has_weak_token(value)
+    # Only enabled tokens count: OpenSSL-like "!MD5", "-RC4", "+..." and "+"
+    # groups are exclusions/preferences, not enabled weak ciphers.
+    enabled_tokens = [
+        tok for tok in re.split(r"[:,\s]+", value.strip())
+        if tok and not tok.startswith(("!", "-", "+", "@"))
+    ]
+    weak = any(suite.get("weak") for suite in suites) or any(
+        has_weak_token(tok) for tok in enabled_tokens
+        if tok.upper() not in ("HIGH", "MEDIUM", "LOW", "DEFAULT", "ALL", "COMPLEMENTOFDEFAULT", "COMPLEMENTOFALL")
+    )
     ctx.add_protocol(
         "tls", location=_loc(path, line, symbol), cipher_suites=suite_objs,
         rule_id="pycbom.config.weak_tls" if weak else rule_id,
@@ -774,12 +783,72 @@ def detect_terraform(ctx: DetectionContext, path: str, text: str) -> None:
             pass
 
 
+_GENERIC_CRYPTO_KEYS = (
+    "method", "cipher", "cipher_method", "cipher-name", "cipher_name", "cipher_suite",
+    "cipher_suites", "ciphersuites", "encryption", "encryption_method", "encryption-method",
+    "crypto_method", "ssl_cipher", "ssl_ciphers", "tls_cipher", "tls_ciphers", "algorithm",
+    "hash", "digest", "kex", "mac",
+)
+
+
+def _detect_generic_crypto_config(ctx: DetectionContext, path: str, text: str) -> None:
+    """Detect concise algorithm values in YAML/JSON/TOML/INI/Ruby-style config.
+
+    This complements format-specific TLS directives and catches deployment
+    configs such as ``method: aes-256-gcm`` or ``"cipher": "aes-128-cbc"``.
+    Only exact, canonicalizable algorithm/cipher tokens are accepted.
+    """
+    key_alt = "|".join(re.escape(k) for k in sorted(_GENERIC_CRYPTO_KEYS, key=len, reverse=True))
+    pat = re.compile(
+        r"(?i)(?:['\"])?\b(" + key_alt + r")\b(?:['\"])?\s*[:=]\s*(['\"]?)([A-Za-z0-9][A-Za-z0-9_.+/:-]{1,79})\2"
+    )
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line or len(line) > 2000:
+            continue
+        for m in pat.finditer(line):
+            key, val = m.group(1), m.group(3).strip()
+            low = val.lower()
+            # Skip obvious placeholders / booleans / numbers / paths / file refs.
+            if low in ("true", "false", "null", "none", "auto", "default", "enabled", "disabled", "required"):
+                continue
+            if "://" in val or "/" in val and not re.match(r"(?:aes|chacha|des|tls|ssl)", low):
+                continue
+            if val.startswith(("TLS_", "SSL_")) and "_WITH_" in val.upper():
+                suite = parse_tls_cipher_parts(val)
+                for part in suite:
+                    add_algo(ctx, None, 0, part, "pycbom.config.weak_tls" if has_weak_token(val) else "pycbom.config.kubernetes",
+                             location=_loc(path, lineno, key), symbol=key, evidence_kind="config-directive")
+                continue
+            meta = registry.canonicalize_algorithm(val)
+            if not (meta.get("oid") or meta.get("family") or meta.get("primitive")):
+                continue
+            # Avoid picking up generic words that are not crypto selectors.
+            if meta.get("name") in (None, "unknown", val):
+                if not re.match(r"^(?:aes|des|chacha|rc4|sm4|aria|camellia|blowfish|twofish|salsa|python|sha|md5|hmac|rsa|ecdsa|ed25519|x25519|ml-|slh-|tls)", low):
+                    continue
+            add_algo(ctx, None, 0, None, "pycbom.config.weak_tls" if has_weak_token(val) else "pycbom.config.kubernetes",
+                     location=_loc(path, lineno, key), meta=meta, symbol=key,
+                     evidence_kind="config-directive")
+
+
+def parse_tls_cipher_parts(value: str) -> list[str]:
+    suite = parse_openssl_cipher_list(value)
+    out: list[str] = []
+    for s in suite:
+        out.extend(s.get("parts", []))
+    if not out:
+        from ..crypto.tls import parse_tls_cipher_suite
+        out.extend(parse_tls_cipher_suite(value).get("parts", []))
+    return out
+
+
 def detect_config(
     ctx: DetectionContext,
     path: str,
     fmt: str,
     text: str,
 ) -> None:
+    _detect_generic_crypto_config(ctx, path, text)
     if fmt == "nginx":
         detect_nginx(ctx, path, text)
     elif fmt == "apache":
@@ -799,6 +868,8 @@ def detect_config(
     elif fmt == "wireguard":
         detect_wireguard(ctx, path, text)
     elif fmt in ("postgres", "mysql", "redis", "mongodb", "elasticsearch"):
+        detect_database(ctx, path, fmt, text)
+    elif fmt == "conf":
         detect_database(ctx, path, fmt, text)
     elif fmt == "transport":
         detect_transport(ctx, path, text)

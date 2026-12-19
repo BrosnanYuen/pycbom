@@ -267,7 +267,7 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
     for m in re.finditer(r"\b(?:TLS_method|TLS_client_method|TLS_server_method|SSLv23_method|TLSv1_method|TLSv1_1_method|TLSv1_2_method|TLSv1_3_method)\s*\(", masked):
         meth = m.group(0).split("(")[0]
         ver = {"TLSv1_method": "1.0", "TLSv1_1_method": "1.1", "TLSv1_2_method": "1.2", "TLSv1_3_method": "1.3"}.get(meth)
-        weak = meth in ("TLSv1_method", "TLSv1_1_method", "SSLv23_method")
+        weak = meth in ("TLSv1_method", "TLSv1_1_method")
         ctx.add_protocol(
             "tls", version=ver, location=make_location(src, m.start(), symbol=meth),
             rule_id="py.c.openssl.tls.weak" if weak else "py.c.openssl.tls",
@@ -387,6 +387,103 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
         for m in re.finditer(rf"\b{prefix}[A-Za-z0-9_]*\s*\(", masked):
             add_algo(ctx, src, m.start(), raw, "py.c.libsodium")
             break
+    # libsodium library internals and extended API surface
+    _p = str(getattr(src, "path", "")).lower()
+    if ("libsodium" in _p or "sodium/" in text.lower() or "sodium.h" in text.lower()
+            or any(tok in masked for tok in ("crypto_aead_", "crypto_pwhash", "crypto_stream_",
+                                              "crypto_pqsign", "crypto_kem_", "crypto_kdf_", "crypto_hash_"))):
+        sodium_extra = [
+            (r"crypto_aead_aegis128l|aegis128l", "AEGIS", None),
+            (r"crypto_aead_aegis256|aegis256", "AEGIS", None),
+            (r"crypto_aead_aes256gcm", "AES-256-GCM", ["encrypt", "decrypt"]),
+            (r"crypto_aead_chacha20poly1305", "ChaCha20-Poly1305", ["encrypt", "decrypt"]),
+            (r"crypto_aead_xchacha20poly1305|crypto_secretbox_xchacha20poly1305|"
+             r"crypto_secretstream_xchacha20poly1305|crypto_box_curve25519xchacha20poly1305", "XChaCha20-Poly1305", ["encrypt", "decrypt"]),
+            (r"crypto_stream_xchacha20", "XChaCha20", None),
+            (r"crypto_stream_chacha20|crypto_core_hchacha20", "ChaCha20", None),
+            (r"crypto_stream_xsalsa20|crypto_core_hsalsa20|crypto_secretbox_xsalsa20poly1305|"
+             r"crypto_box_curve25519xsalsa20poly1305", "XSalsa20", None),
+            (r"crypto_stream_salsa20|crypto_core_salsa", "Salsa20", None),
+            (r"crypto_hash_sha3256|crypto_hash_sha3", "SHA3-256", ["digest"]),
+            (r"crypto_hash_sha3512", "SHA3-512", ["digest"]),
+            (r"crypto_hash_sha256", "SHA-256", ["digest"]),
+            (r"crypto_hash_sha512256|crypto_hash_sha512_256", "SHA-512/256", ["digest"]),
+            (r"crypto_hash_sha512", "SHA-512", ["digest"]),
+            (r"crypto_xof_shake128|shake128", "SHAKE128", ["digest"]),
+            (r"crypto_xof_shake256|shake256", "SHAKE256", ["digest"]),
+            (r"crypto_generichash_blake2b|crypto_kdf_blake2b|blake2b", "BLAKE2b-256", ["digest"]),
+            (r"crypto_auth_hmacsha256", "HMAC-SHA-256", ["tag"]),
+            (r"crypto_auth_hmacsha512256", "HMAC-SHA-512/256", ["tag"]),
+            (r"crypto_auth_hmacsha512", "HMAC-SHA-512", ["tag"]),
+            (r"crypto_kdf_hkdf", "HKDF", ["keyderive"]),
+            (r"crypto_pwhash_argon2id|crypto_pwhash_argon2", "Argon2id", ["keyderive"]),
+            (r"crypto_pwhash_argon2i", "Argon2i", ["keyderive"]),
+            (r"crypto_pwhash_scrypt", "scrypt", ["keyderive"]),
+            (r"pbkdf2", "PBKDF2", ["keyderive"]),
+            (r"crypto_pwhash", "Argon2id", ["keyderive"]),
+            (r"crypto_kem_mlkem768", "ML-KEM-768", ["keygen"]),
+            (r"crypto_pqsign_mldsa44", "ML-DSA-44", ["sign", "verify"]),
+            (r"crypto_pqsign_slhdsa_sha2128s|pqsign_slhdsa_sha2128s", "SLH-DSA-SHA2-128s", ["sign", "verify"]),
+            (r"crypto_kem_xwing", "combiner", ["keyderive"]),
+            (r"crypto_sign_ed25519|crypto_core_ed25519", "Ed25519", None),
+            (r"crypto_scalarmult_curve25519|crypto_kx", "X25519", ["keyderive"]),
+            (r"crypto_onetimeauth_poly1305", "Poly1305", ["tag"]),
+            (r"crypto_shorthash_siphash24", "SipHash-2-4", ["tag"]),
+        ]
+        seen_sodium: set[str] = set()
+        for pat, raw, fns in sodium_extra:
+            if raw in seen_sodium:
+                continue
+            sm = re.search(pat, masked, re.I)
+            if not sm:
+                continue
+            seen_sodium.add(raw)
+            kw = {}
+            if fns:
+                kw["functions"] = fns
+            add_algo(ctx, src, sm.start(), raw, "py.c.libsodium", **kw)
+            if raw == "XChaCha20-Poly1305" and "crypto_box_curve25519xchacha20poly1305" in sm.group(0).lower():
+                add_algo(ctx, src, sm.start(), "X25519", "py.c.libsodium", functions=["keyderive"])
+            if raw == "XSalsa20" and ("crypto_secretbox_xsalsa20poly1305" in sm.group(0).lower() or "crypto_box_curve25519xsalsa20poly1305" in sm.group(0).lower()):
+                add_algo(ctx, src, sm.start(), "XSalsa20-Poly1305", "py.c.libsodium", functions=["encrypt", "decrypt"])
+            if raw == "combiner":
+                add_algo(ctx, src, sm.start(), "X25519", "py.c.libsodium", functions=["keyderive"])
+                add_algo(ctx, src, sm.start(), "ML-KEM-768", "py.c.libsodium", functions=["keygen"])
+
+    # --- libtomcrypt library internals ---------------------------------------
+    _p = str(getattr(src, "path", "")).lower()
+    if "libtomcrypt" in _p or "tomcrypt" in _p or "tomcrypt.h" in text or "LibTomCrypt" in text or "TOMMY_" in text or "ltc_" in masked:
+        tomcrypt_map = {
+            "blake2b": "BLAKE2b-256", "blake2s": "BLAKE2s-256", "blake3": "BLAKE3",
+            "rc4": "RC4", "arcfour": "RC4", "blowfish": "Blowfish", "twofish": "Twofish",
+            "serpent": "Serpent", "safer": "SAFER", "rc2": "RC2", "rc5": "RC5", "rc6": "RC6",
+            "camellia": "Camellia", "aria": "ARIA", "sm4": "SM4", "seed": "SEED", "kseed": "SEED",
+            "idea": "IDEA", "cast5": "CAST5", "xtea": "XTEA", "tea": "TEA", "kasumi": "KASUMI",
+            "khazad": "Khazad", "anubis": "Anubis", "noekeon": "Noekeon", "skipjack": "Skipjack",
+            "gost": "GOST", "salsa20": "Salsa20", "xsalsa20": "XSalsa20", "chacha20": "ChaCha20",
+            "xchacha20": "XChaCha20", "poly1305": "Poly1305", "gcm": "AES-GCM", "ccm": "AES-CCM",
+            "ocb": "AES-OCB", "eax": "AES-EAX", "xts": "AES-XTS", "hkdf": "HKDF", "pbkdf2": "PBKDF2",
+            "scrypt": "scrypt", "argon2": "Argon2id", "whirlpool": "Whirlpool", "tiger": "Tiger",
+            "ripemd128": "RIPEMD-128", "ripemd160": "RIPEMD-160", "ripemd256": "RIPEMD-256",
+            "ripemd320": "RIPEMD-320", "md2": "MD2", "md4": "MD4", "md5": "MD5",
+            "sha1": "SHA-1", "sha256": "SHA-256", "sha512": "SHA-512", "sha3": "SHA3-256",
+            "shake128": "SHAKE128", "shake256": "SHAKE256", "rsa": "RSA", "dsa": "DSA",
+            "ecdsa": "ECDSA", "ecdh": "ECDH", "dh": "DH", "ed25519": "Ed25519", "ed448": "Ed448",
+            "x25519": "X25519", "x448": "X448",
+        }
+        seen_ltc: set[str] = set()
+        for tok, raw in tomcrypt_map.items():
+            if raw in seen_ltc:
+                continue
+            tm = re.search(rf"\b{re.escape(tok)}\w*", masked, re.I)
+            if not tm:
+                continue
+            seen_ltc.add(raw)
+            fn = ["digest"] if raw in ("BLAKE2b-256", "BLAKE2s-256", "BLAKE3", "Whirlpool", "Tiger",
+                                      "RIPEMD-128", "RIPEMD-160", "RIPEMD-256", "RIPEMD-320",
+                                      "MD2", "MD4", "MD5", "SHA-1", "SHA-256", "SHA-512",
+                                      "SHA3-256", "SHAKE128", "SHAKE256") else None
+            add_algo(ctx, src, tm.start(), raw, "py.c.algorithm", functions=fn)
 
     # --- Crypto++ ----------------------------------------------------------------
     cryptopp_map = {
@@ -459,10 +556,19 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
     # Strong algorithm string literals / identifiers in C/C++ (PQC names, Poly1305)
     for lit in src.literals:
         v = lit.value.strip()
-        if re.fullmatch(r"(?:ML-KEM|ML-DSA)-(?:512|768|1024|44|65|87)", v) or v.upper().startswith("SLH-DSA-"):
-            add_algo(ctx, src, lit.start, v, "py.c.algorithm")
+        for mm in re.finditer(r"\b(?:ML-KEM-(?:512|768|1024)|ML-DSA-(?:44|65|87))\b", v):
+            add_algo(ctx, src, lit.start, mm.group(0), "py.c.algorithm")
+        for mm in re.finditer(r"\bSLH-DSA-(SHA2|SHAKE)-(128|192|256)([fs])\b", v, re.I):
+            raw = f"SLH-DSA-{mm.group(1).upper()}-{mm.group(2)}{mm.group(3).lower()}"
+            add_algo(ctx, src, lit.start, raw, "py.c.algorithm")
     for m in re.finditer(r"\b[Pp]oly1305[\w]*", masked):
         add_algo(ctx, src, m.start(), "Poly1305", "py.c.algorithm", functions=["tag"])
+        break
+    # Strong digest identifiers: BLAKE2/BLAKE3 (Crypto++/SEAL/Botan/libtomcrypt...)
+    for m in re.finditer(r"\b(blake2b|blake2s|blake3)\b", masked, re.I):
+        tok = m.group(1).lower()
+        raw = {"blake2b": "BLAKE2b-256", "blake2s": "BLAKE2s-256", "blake3": "BLAKE3"}[tok]
+        add_algo(ctx, src, m.start(), raw, "py.c.algorithm", functions=["digest"])
         break
 
     # --- mbedTLS config macros, TLS cipher suites and PSA identifiers ---------
@@ -600,6 +706,23 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
                     add_algo(ctx, src, lit.start, name, "py.c.algorithm",
                              functions=["keyderive"] if kind == "kex" else None)
 
+    # Algorithm selector literals assigned to alg/algorithm variables
+    # (e.g. PROXY protocol v2 signature algorithm "RSA").
+    for lit in src.literals:
+        v = lit.value.strip()
+        if not v or len(v) > 40:
+            continue
+        before = text[max(0, lit.start - 100):lit.start]
+        if not re.search(r"\b[A-Za-z0-9_]*(?:alg|algo|algorithm)[A-Za-z0-9_]*\s*=\s*(?:\([^)]*\)\s*)?(?:\*\s*)?$",
+                         before, re.I):
+            continue
+        meta = registry.canonicalize_algorithm(v)
+        if meta.get("name") and meta.get("name") != "unknown" and (
+            meta.get("oid") or meta.get("family") or meta.get("primitive")
+            or meta.get("name") in ("RSA", "ECDSA", "DSA", "Ed25519", "X25519")
+        ):
+            add_algo(ctx, src, lit.start, None, "py.c.algorithm", meta=meta)
+
     # Strong digest identifiers (SHA-3 / SHAKE) in C/C++ code
     for m in re.finditer(r"\b(sha3_256|sha3_512|sha3_224|sha3_384|shake128|shake256)\b", masked, re.I):
         tok = m.group(1).lower()
@@ -671,7 +794,7 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
     for m in re.finditer(r"\b(wolfSSLv23|wolfTLSv1(?:_1|_2|_3)?)_(?:client|server)_method\s*\(", masked):
         meth = m.group(1)
         ver = {"wolfSSLv23": None, "wolfTLSv1": "1.0", "wolfTLSv1_1": "1.1", "wolfTLSv1_2": "1.2", "wolfTLSv1_3": "1.3"}[meth]
-        weak = meth in ("wolfTLSv1", "wolfTLSv1_1", "wolfSSLv23")
+        weak = meth in ("wolfTLSv1", "wolfTLSv1_1")
         ctx.add_protocol("tls", version=ver, location=make_location(src, m.start(), symbol=m.group(0)),
                          rule_id="py.c.openssl.tls.weak" if weak else "py.c.wolfssl",
                          severity="medium" if weak else "info", evidence_kind="protocol-config")
@@ -682,8 +805,97 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
         if raw:
             add_algo(ctx, src, m.start(), raw, "py.c.wolfssl")
 
+    # General crypto implementation identifiers in C/C++ code (custom or
+    # vendored implementations such as secp256k1, nginx ngx_md5, ChaCha20,
+    # HKDF). Strings/comments are masked and include paths are ignored.
+    _c_scan = re.sub(
+        r"^\s*#\s*include\s*[<\"][^>\"]+[>\"]",
+        lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+        masked, flags=re.M,
+    )
+    _c_scan = re.sub(
+        r"^[ \t]*#[ \t]*undef\b[^\n]*",
+        lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+        _c_scan, flags=re.M,
+    )
+    # Header include guards (SHA1_H, _SHA256_HPP_, ...) are not algorithm usage.
+    _c_scan = re.sub(
+        r"^[ \t]*#[ \t]*(?:ifndef|define)[ \t]+[A-Za-z0-9_]*(?:_H|_HPP|_HH|_H__|_HPP_|__)[ \t]*$",
+        lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+        _c_scan, flags=re.M,
+    )
+    _seen_c_generic: set[str] = set()
+    _c_generic_re = re.compile(
+        r"\b[A-Za-z0-9_]*(?:md5|sha1|sha224|sha256|sha384|sha512|sha3_?224|sha3_?256|sha3_?384|sha3_?512|"
+        r"shake_?128|shake_?256|blake2b|blake2s|blake3|chacha20|poly1305|hkdf|pbkdf2|ecdsa|ecdh|"
+        r"secp256k1|curve25519|ed25519|x25519)[A-Za-z0-9_]*\b", re.I)
+    for m in _c_generic_re.finditer(_c_scan):
+        tok = m.group(0)
+        low = tok.lower()
+        if "gitsha" in low:
+            continue
+        entries: list[tuple[str, dict]] = []
+        if "chacha" in low and "poly1305" in low:
+            entries.append(("ChaCha20-Poly1305", {"functions": ["encrypt", "decrypt"]}))
+            entries.append(("Poly1305", {"functions": ["tag"]}))
+        elif "chacha20" in low:
+            entries.append(("ChaCha20", {"functions": ["encrypt", "decrypt"]}))
+        elif "poly1305" in low:
+            entries.append(("Poly1305", {"functions": ["tag"]}))
+        elif "secp256k1" in low or "ecdsa" in low:
+            entries.append(("ECDSA", {"curve": "secp256k1"} if "secp256k1" in low else {}))
+        elif "ecdh" in low:
+            entries.append(("ECDH", {"functions": ["keyderive"]}))
+        elif "ed25519" in low:
+            entries.append(("Ed25519", {"functions": ["sign", "verify"]}))
+        elif "x25519" in low or "curve25519" in low:
+            entries.append(("X25519", {"functions": ["keyderive"]}))
+        elif "hkdf" in low:
+            entries.append(("HKDF", {"functions": ["keyderive"]}))
+        elif "pbkdf2" in low:
+            entries.append(("PBKDF2", {"functions": ["keyderive"]}))
+        elif "md5" in low:
+            entries.append(("MD5", {"functions": ["digest"]}))
+        elif "sha3" in low and ("256" in low or "512" in low or "224" in low or "384" in low):
+            bits = "224" if "224" in low else ("256" if "256" in low else ("384" if "384" in low else "512"))
+            entries.append((f"SHA3-{bits}", {"functions": ["digest"]}))
+        elif "shake" in low:
+            entries.append(("SHAKE128" if "128" in low else "SHAKE256", {"functions": ["digest"]}))
+        elif "sha1" in low:
+            entries.append(("SHA-1", {"functions": ["digest"]}))
+        elif "sha224" in low:
+            entries.append(("SHA-224", {"functions": ["digest"]}))
+        elif "sha256" in low:
+            entries.append(("SHA-256", {"functions": ["digest"]}))
+        elif "sha384" in low:
+            entries.append(("SHA-384", {"functions": ["digest"]}))
+        elif "sha512" in low:
+            entries.append(("SHA-512", {"functions": ["digest"]}))
+        elif "blake2b" in low:
+            entries.append(("BLAKE2b-256", {"functions": ["digest"]}))
+        elif "blake2s" in low:
+            entries.append(("BLAKE2s-256", {"functions": ["digest"]}))
+        elif "blake3" in low:
+            entries.append(("BLAKE3", {"functions": ["digest"]}))
+        for raw, kw in entries:
+            key = raw + "|" + ",".join(f"{k}={v}" for k, v in sorted((k, str(v)) for k, v in kw.items()))
+            if key in _seen_c_generic:
+                continue
+            _seen_c_generic.add(key)
+            add_algo(ctx, src, m.start(), raw, "py.c.algorithm", **kw)
+
     # weak rand()
     for m in re.finditer(r"(?<![\w>.:])(?:s?rand|drand48)\s*\(\s*\)", masked):
+        # Ignore C++ member declarations such as `I rand() noexcept;` and
+        # 3DES/algorithm variables; only bare C library rand()/srand()/drand48.
+        line_start = masked.rfind("\n", 0, m.start()) + 1
+        line_end = masked.find("\n", m.end())
+        line = masked[line_start:line_end if line_end != -1 else len(masked)]
+        if re.search(r"\brand\s*\(\s*\)\s*(?:noexcept|const|override|final)\b", line):
+            continue
+        before = masked[max(0, m.start() - 48):m.start()]
+        if re.search(r"\b(?:I|int|long|short|unsigned|signed|void|bool|size_t|uint\w*|int\w*|std::\w+)\s+$", before):
+            continue
         ctx.add_finding(
             rule_id="py.c.weak.random", message="C rand()/srand()/drand48 is not cryptographically secure",
             category="Random Number Generation", severity="low", confidence="medium",

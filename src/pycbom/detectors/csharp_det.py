@@ -26,6 +26,7 @@ _RULES = [
     ("py.csharp.weak.random", ".NET non-cryptographic Random", "Random Number Generation", "low", ["cryptoscan:RNG-WEAK-001"]),
     ("py.csharp.passwordhasher", ".NET password hashing", "Key Derivation Function", "info", []),
     ("py.csharp.import", "C# crypto namespace import", "Library Import", "low", []),
+    ("py.csharp.algorithm", "C# cryptographic algorithm literal", "Cryptography", "info", []),
 ]
 
 for _rid, _title, _cat, _sev, _parity in _RULES:
@@ -141,6 +142,24 @@ def detect_csharp(ctx: DetectionContext, src) -> None:
         add_algo(ctx, src, m.start(), {"SHA256Digest": "SHA-256", "SHA1Digest": "SHA-1", "SHA512Digest": "SHA-512",
                                        "MD5Digest": "MD5", "SHA3Digest": "SHA3-256"}[m.group(1)], "py.csharp.bouncycastle")
 
+    # --- DPAPI / OS CSPRNG (CBOMkit parity) ---------------------------------
+    for m in re.finditer(r"\b(?:ProtectedData|DataProtectionScope|CryptProtectData|CryptUnprotectData)\b", masked):
+        add_algo(ctx, src, m.start(), "DPAPI", "py.csharp.algorithm",
+                 functions=["encrypt", "decrypt"],
+                 meta={"name": "DPAPI", "primitive": "other", "oid": None, "family": None,
+                       "parameterSetIdentifier": None, "mode": None, "padding": None,
+                       "ellipticCurve": None, "digest": None, "key_size": None,
+                       "cryptoFunctions": ["encrypt", "decrypt"]})
+        break
+    for m in re.finditer(r"\b(?:RNGCryptoServiceProvider|RandomNumberGenerator)\b", masked):
+        add_algo(ctx, src, m.start(), "NATIVEPRNG", "py.csharp.algorithm",
+                 functions=["generate"],
+                 meta={"name": "NATIVEPRNG", "primitive": "drbg", "oid": None, "family": None,
+                       "parameterSetIdentifier": None, "mode": None, "padding": None,
+                       "ellipticCurve": None, "digest": None, "key_size": None,
+                       "cryptoFunctions": ["generate"]})
+        break
+
     # --- Random / CSPRNG -----------------------------------------------------
     for m in re.finditer(r"\bnew\s+(?:System\.)?Random\s*\(", masked):
         ctx.add_finding(
@@ -221,8 +240,119 @@ def detect_csharp(ctx: DetectionContext, src) -> None:
         add_algo(ctx, src, m.start(), "PBKDF2", "py.csharp.passwordhasher", functions=["keyderive"],
                  properties={"pycbom:scheme": "ASP.NET Identity PasswordHasher"})
 
+    # --- BouncyCastle C# implementation classes / internals -------------------
+    if "bouncycastle" in text.lower() or "org.bouncycastle" in masked.lower() or "org.bouncycastle" in text.lower():
+        bc_map = {
+            # engines / ciphers / modes
+            "AesEngine": "AES", "AesLightEngine": "AES", "AesWrapEngine": "AES-WRAP", "RijndaelEngine": "AES",
+            "AriaEngine": "ARIA", "AriaWrapEngine": "ARIA-WRAP", "AsconEngine": "Ascon",
+            "BlowfishEngine": "Blowfish", "CamelliaEngine": "Camellia", "CamelliaLightEngine": "Camellia",
+            "CamelliaWrapEngine": "Camellia-WRAP", "Cast5Engine": "CAST5", "Cast6Engine": "CAST6",
+            "ChaCha7539Engine": "ChaCha20", "ChaChaEngine": "ChaCha20", "DesEngine": "DES",
+            "DesEdeEngine": "3DES", "Dstu7624Engine": "DSTU-7624", "ElGamalEngine": "ElGamal",
+            "GOST28147Engine": "GOST", "Grain128AEADEngine": "Grain-128AEAD", "HC128Engine": "HC128",
+            "HC256Engine": "HC256", "IdeaEngine": "IDEA", "IesEngine": "ECIES", "ISAACEngine": "ISAAC",
+            "NoekeonEngine": "Noekeon", "RC2Engine": "RC2", "RC4Engine": "RC4", "RC532Engine": "RC5",
+            "RC564Engine": "RC6", "RC6Engine": "RC6", "RSABlindedEngine": "RSA", "RSABlindingEngine": "RSA",
+            "RSACoreEngine": "RSA", "RsaEngine": "RSA", "Salsa20Engine": "Salsa20", "SEEDEngine": "SEED",
+            "SEEDWrapEngine": "SEED-WRAP", "SerpentEngine": "Serpent", "SkipjackEngine": "Skipjack",
+            "SM2Engine": "SM2", "SM4Engine": "SM4", "SparkleEngine": "Sparkle", "TEAEngine": "TEA",
+            "ThreefishEngine": "Threefish", "TnepresEngine": "Serpent", "TwofishEngine": "Twofish",
+            "VMPCEngine": "VMPC", "GcmBlockCipher": "AES-GCM", "CcmBlockCipher": "AES-CCM",
+            "EaxBlockCipher": "AES-EAX", "OcbBlockCipher": "AES-OCB", "ChaCha20Poly1305": "ChaCha20-Poly1305",
+            "XChaCha20Poly1305": "XChaCha20-Poly1305", "ChaCha7539Engine": "ChaCha20",
+            # digests / XOFs
+            "AsconDigest": "Ascon", "AsconHash256": "Ascon", "AsconXof": "Ascon", "AsconCXof128": "Ascon",
+            "Blake2bDigest": "BLAKE2b-256", "Blake2sDigest": "BLAKE2s-256", "Blake3Digest": "BLAKE3",
+            "DSTU7564Digest": "DSTU-7564", "GOST3411_2012_256Digest": "GOST R 34.11-2012",
+            "GOST3411_2012_512Digest": "GOST R 34.11-2012", "GOST3411Digest": "GOST R 34.11-94",
+            "Haraka256Digest": "Haraka", "Haraka512Digest": "Haraka", "KeccakDigest": "Keccak",
+            "MD2Digest": "MD2", "MD4Digest": "MD4", "MD5Digest": "MD5", "ParallelHash": "ParallelHash",
+            "PhotonBeetleDigest": "Photon-Beetle", "RipeMD128Digest": "RIPEMD-128",
+            "RipeMD160Digest": "RIPEMD-160", "RipeMD256Digest": "RIPEMD-256", "RipeMD320Digest": "RIPEMD-320",
+            "Sha1Digest": "SHA-1", "Sha224Digest": "SHA-224", "Sha256Digest": "SHA-256",
+            "Sha384Digest": "SHA-384", "SHA3Digest": "SHA3-256", "Sha512Digest": "SHA-512",
+            "Sha512tDigest": "SHA-512/256", "ShakeDigest": "SHAKE256", "SkeinDigest": "Skein",
+            "SM3Digest": "SM3", "SparkleDigest": "Sparkle", "TigerDigest": "Tiger",
+            "TupleHash": "TupleHash", "WhirlpoolDigest": "Whirlpool", "XoodyakDigest": "Xoodyak",
+            "CSHAKEDigest": "cSHAKE",
+            # MACs
+            "CMac": "CMAC", "GMac": "GMAC", "HMac": "HMAC", "KMac": "KMAC", "Poly1305": "Poly1305",
+            "SipHash": "SipHash-2-4", "CbcBlockCipherMac": "CBC-MAC", "CfbBlockCipherMac": "CFB-MAC",
+            "GOST28147Mac": "GOST28147-MAC", "DSTU7564Mac": "DSTU-7564", "ISO9797Alg3Mac": "ISO9797-Alg3-MAC",
+            # KDF / generators
+            "Argon2BytesGenerator": "Argon2id", "BCrypt": "bcrypt", "OpenBsdBCrypt": "bcrypt",
+            "HkdfBytesGenerator": "HKDF", "Kdf1BytesGenerator": "KDF1", "Kdf2BytesGenerator": "KDF2",
+            "Pkcs5S2ParametersGenerator": "PBKDF2", "Pkcs12ParametersGenerator": "PBKDF2",
+            "SCrypt": "scrypt", "OpenSSLPBEParametersGenerator": "PBKDF2", "Mgf1BytesGenerator": "MGF1",
+            # agreement / asymmetric
+            "DHAgreement": "DH", "DHBasicAgreement": "DH", "ECDHBasicAgreement": "ECDH",
+            "ECDHCBasicAgreement": "ECDH", "ECDHRawAgreement": "ECDH", "ECMqvBasicAgreement": "ECMQV",
+            "X25519Agreement": "X25519", "X448Agreement": "X448", "SM2KeyExchange": "SM2",
+            "Ed25519Signer": "Ed25519", "Ed25519KeyPairGenerator": "Ed25519",
+            "Ed448Signer": "Ed448", "Ed448KeyPairGenerator": "Ed448",
+            "X25519KeyPairGenerator": "X25519", "X448KeyPairGenerator": "X448",
+            "SM2Signer": "SM2", "DsaSigner": "DSA", "DSASigner": "DSA", "ECDSASigner": "ECDSA",
+            "RsaDigestSigner": "RSA", "RSADigestSigner": "RSA",
+            # post-quantum
+            "MLDsaKeyPairGenerator": "ML-DSA-65", "MLKemKeyPairGenerator": "ML-KEM-768",
+            "SlhDsaKeyPairGenerator": "SLH-DSA-SHA2-128s", "CompositeMLDsaKeyPairGenerator": "Composite-ML-DSA",
+            "SPHINCSPlusSigner": "SLH-DSA-SHA2-128s", "SPHINCSPlusKeyPairGenerator": "SLH-DSA-SHA2-128s",
+            "FalconSigner": "FN-DSA", "FalconKeyParameters": "FN-DSA",
+            "LmsKeyPairGenerator": "LMS", "HssKeyPairGenerator": "HSS",
+            "MLKem": "ML-KEM-768", "MLDsa": "ML-DSA-65", "SlhDsa": "SLH-DSA-SHA2-128s",
+        }
+        bc_re = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted(bc_map, key=len, reverse=True)) + r")\b")
+        seen_bc: set[str] = set()
+        for bm in bc_re.finditer(masked):
+            tok = bm.group(1)
+            if tok in seen_bc:
+                continue
+            seen_bc.add(tok)
+            raw = bc_map[tok]
+            fn = None
+            if raw in ("AES-GCM", "AES-CCM", "AES-EAX", "AES-OCB", "ChaCha20-Poly1305", "XChaCha20-Poly1305",
+                       "AES", "AES-WRAP", "ARIA", "ARIA-WRAP", "Blowfish", "Camellia", "Camellia-WRAP",
+                       "CAST5", "CAST6", "ChaCha20", "DES", "3DES", "DSTU-7624", "GOST", "Grain-128AEAD",
+                       "HC128", "HC256", "IDEA", "ECIES", "ISAAC", "Noekeon", "RC2", "RC4", "RC5", "RC6",
+                       "RSA", "Salsa20", "SEED", "SEED-WRAP", "Serpent", "Skipjack", "SM2", "SM4",
+                       "Sparkle", "TEA", "Threefish", "Twofish", "VMPC"):
+                fn = ["encrypt", "decrypt"]
+            elif raw in ("MD2", "MD4", "MD5", "SHA-1", "SHA-224", "SHA-256", "SHA-384", "SHA-512",
+                         "SHA3-256", "SHA-512/256", "BLAKE2b-256", "BLAKE2s-256", "BLAKE3", "Whirlpool",
+                         "Tiger", "RIPEMD-128", "RIPEMD-160", "RIPEMD-256", "RIPEMD-320", "SM3", "Keccak",
+                         "Haraka", "Ascon", "DSTU-7564", "GOST R 34.11-2012", "GOST R 34.11-94",
+                         "Photon-Beetle", "Skein", "Sparkle", "Xoodyak"):
+                fn = ["digest"]
+            elif raw in ("CMAC", "GMAC", "HMAC", "KMAC", "Poly1305", "SipHash-2-4", "CBC-MAC", "CFB-MAC",
+                         "GOST28147-MAC", "ISO9797-Alg3-MAC"):
+                fn = ["tag"]
+            elif raw in ("PBKDF2", "scrypt", "Argon2id", "bcrypt", "HKDF", "KDF1", "KDF2", "MGF1"):
+                fn = ["keyderive"]
+            elif raw in ("DH", "ECDH", "ECMQV", "X25519", "X448"):
+                fn = ["keyderive"]
+            elif raw in ("Ed25519", "Ed448", "SM2", "DSA", "ECDSA", "RSA", "FN-DSA"):
+                fn = ["sign", "verify"]
+            add_algo(ctx, src, bm.start(), raw, "py.csharp.bouncycastle", functions=fn)
+
+    # --- strong PQC / hybrid literals in C# -----------------------------------
+    for lit in src.literals:
+        v = lit.value.strip()
+        for mm in re.finditer(r"\b(?:ML-KEM-(?:512|768|1024)|ML-DSA-(?:44|65|87))\b", v):
+            add_algo(ctx, src, lit.start, mm.group(0), "py.csharp.algorithm",
+                     functions=["keygen"] if "KEM" in mm.group(0) else ["sign", "verify"])
+        for mm in re.finditer(r"\bSLH-DSA-(SHA2|SHAKE)-(128|192|256)([fs])\b", v, re.I):
+            add_algo(ctx, src, lit.start,
+                     f"SLH-DSA-{mm.group(1).upper()}-{mm.group(2)}{mm.group(3).lower()}",
+                     "py.csharp.algorithm", functions=["sign", "verify"])
+        if re.search(r"X25519MLKEM(768|1024)", v, re.I):
+            m = re.search(r"X25519MLKEM(768|1024)", v, re.I)
+            add_algo(ctx, src, lit.start, "X25519", "py.csharp.algorithm", functions=["keyderive"])
+            add_algo(ctx, src, lit.start, f"ML-KEM-{m.group(1)}", "py.csharp.algorithm", functions=["keygen"])
+            add_algo(ctx, src, lit.start, "combiner", "py.csharp.algorithm", functions=["keyderive"])
+
     # --- imports finding ---------------------------------------------------------
-    for m in re.finditer(r"^\s*using\s+(System\.Security\.Cryptography|System\.IdentityModel\.Tokens\.Jwt|Org\.BouncyCastle\.Crypto|Microsoft\.IdentityModel)\b", masked, re.M):
+    for m in re.finditer(r"^[ \t]*using\s+(System\.Security\.Cryptography|System\.IdentityModel\.Tokens\.Jwt|Org\.BouncyCastle\.Crypto|Microsoft\.IdentityModel)\b", masked, re.M):
         ctx.add_finding(
             rule_id="py.csharp.import", message=f"C# crypto namespace import {m.group(1)}",
             category="Library Import", severity="low", confidence="high",

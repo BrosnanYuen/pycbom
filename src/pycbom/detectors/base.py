@@ -370,6 +370,19 @@ class DetectionContext:
                 None, location, meta=sig_meta, rule_id=None,
                 properties={"pycbom:origin": "certificate-signature"},
             )
+            # Certificates also reference their signature digest as a distinct
+            # hash algorithm asset (matches reference CBOMs that emit SHA-256 /
+            # SHA-384 alongside RSA/ECDSA/DSA signature algorithms).
+            sig_digest = sig_meta.get("digest")
+            if sig_digest:
+                dig_meta = registry.canonicalize_algorithm(sig_digest)
+                if dig_meta.get("name") and dig_meta.get("name") != "unknown":
+                    dig_key = self.add_algorithm(
+                        None, location, meta=dig_meta, rule_id=None,
+                        properties={"pycbom:origin": "certificate-signature-digest"},
+                    )
+                    if dig_key:
+                        self.dependencies.setdefault(sig_key, set()).add(dig_key)
 
         pub_key = None
         key_meta = record.get("keyAlgorithm")

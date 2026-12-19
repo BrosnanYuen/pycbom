@@ -28,6 +28,8 @@ def parse_tls_cipher_suite(name: str) -> dict:
         up = up[len("TLS1_2_"):]
     elif up.startswith("TLS_"):
         up = up[len("TLS_"):]
+    elif up.startswith("SSL_"):
+        up = up[len("SSL_"):]
     up = up.replace("-", "_")
     parts: list[str] = []
     version = "1.3" if tls13_hint else None
@@ -54,17 +56,28 @@ def parse_tls_cipher_suite(name: str) -> dict:
         m = re.match(r"^(AES\d+)_(GCM|CCM|CCM8)_(SHA\d+)$", up)
         if m:
             return {"version": "1.3", "parts": [f"{m.group(1)}-{m.group(2)}", m.group(3)], "weak": False}
+        # simple OpenSSL symmetric aliases: AES128-SHA256, AES256-SHA256, CAMELLIA256-SHA384, etc.
+        m_alias = re.match(r"^(AES|ARIA|CAMELLIA)(128|192|256)(?:[-_]?(SHA256|SHA384|SHA1|SHA|MD5))?(?:[-_]?CBC)?$", up)
+        if m_alias:
+            fam, bits, mac = m_alias.groups()
+            parts_alias = [f"{fam}-{bits}-CBC"]
+            if mac:
+                mac_name = {"SHA": "SHA-1", "SHA1": "SHA-1", "SHA256": "SHA-256",
+                            "SHA384": "SHA-384", "MD5": "MD5"}[mac]
+                parts_alias.append(mac_name)
+            return {"version": "1.2", "parts": parts_alias,
+                    "weak": bool(mac and mac in ("SHA", "SHA1", "MD5"))}
         # weak / simple OpenSSL suite names (RC4-SHA, DES-CBC3-SHA, NULL-SHA, 3DES-EDE-CBC-SHA)
         parts_simple: list[str] = []
-        if up.startswith(("RC4", "ARCFOUR")):
+        if re.match(r"^(?:RC4|ARCFOUR)(?:$|[_-])", up):
             parts_simple.append("RC4")
-        elif up.startswith(("3DES", "DES_CBC3", "DES-EDE3", "DES_EDE3")):
+        elif re.match(r"^(?:3DES(?:$|[_-])|DES_CBC3(?:$|[_-])|DES_EDE3(?:$|[_-])|DES-EDE3(?:$|[_-]))", up):
             parts_simple.append("3DES")
-        elif up.startswith("DES"):
+        elif re.match(r"^DES(?:$|[_-])", up):
             parts_simple.append("DES")
-        elif up.startswith("NULL"):
+        elif re.match(r"^NULL(?:$|[_-])", up):
             parts_simple.append("NULL")
-        elif up.startswith("RC2"):
+        elif re.match(r"^RC2(?:$|[_-])", up):
             parts_simple.append("RC2")
         if parts_simple:
             if up.endswith("SHA256") or "_SHA256" in up:
@@ -104,14 +117,18 @@ def parse_tls_cipher_suite(name: str) -> dict:
     elif enc_mac.startswith("3DES_EDE_CBC"):
         enc = "3DES-CBC"
         mac = enc_mac[len("3DES_EDE_CBC"):].lstrip("_")
+        enc_matched = True
     elif enc_mac.startswith("RC4"):
         enc = "RC4"
-        mac = enc_mac[len("RC4"):].strip("_128_")
-        if enc_mac.endswith("SHA"):
-            mac = "SHA"
-    elif enc_mac.startswith("DES_CBC"):
+        rest = enc_mac[len("RC4"):].lstrip("_")
+        rm = re.match(r"^(?:40|56|64|128)?_?(.*)$", rest)
+        mac = (rm.group(1) if rm else rest) or ""
+        enc_matched = True
+    elif enc_mac.startswith("DES40_CBC") or enc_mac.startswith("DES_CBC"):
+        prefix = "DES40_CBC" if enc_mac.startswith("DES40_CBC") else "DES_CBC"
         enc = "DES-CBC"
-        mac = enc_mac[len("DES_CBC"):].lstrip("_")
+        mac = enc_mac[len(prefix):].lstrip("_")
+        enc_matched = True
     elif enc_mac.startswith(("CAMELLIA", "ARIA")):
         cm = re.match(r"^(CAMELLIA|ARIA)_?(128|192|256)_(GCM|CBC|CCM|CCM_8)?(?:_?((?:SHA|MD5)\d*))?$", enc_mac)
         if cm:
@@ -203,7 +220,10 @@ def parse_group_list(text: str) -> list[dict]:
         if not tok:
             continue
         up = tok.upper()
-        if "X25519MLKEM768" in up or "MLKEM768X25519" in up or "X25519_KYBER768" in up:
+        if "SECP256R1MLKEM768" in up or "P256MLKEM768" in up or "SECP256R1_KYBER768" in up:
+            out.append({"name": "SecP256r1MLKEM768", "combiner": True,
+                        "parts": ["ECDH", "ML-KEM-768"], "curve": "secg/secp256r1"})
+        elif "X25519MLKEM768" in up or "MLKEM768X25519" in up or "X25519_KYBER768" in up:
             out.append({"name": "X25519MLKEM768", "combiner": True,
                         "parts": ["X25519", "ML-KEM-768"]})
         elif up in ("X25519", "CURVE25519"):

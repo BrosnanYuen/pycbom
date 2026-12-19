@@ -27,6 +27,9 @@ from .der import (
 from .pem import PemBlock, parse_pem_blocks
 from .x509 import _parse_algid, parse_certificate_der, parse_name, parse_spki
 from ..crypto import registry
+from ..crypto.symmetric import (
+    aes_cbc_decrypt, des_cbc_decrypt, pbkdf2, pkcs12_kdf, unpad_pkcs7,
+)
 
 PEM_CERT_LABELS = {"CERTIFICATE", "X509 CERTIFICATE", "TRUSTED CERTIFICATE"}
 PEM_CSR_LABELS = {"CERTIFICATE REQUEST", "NEW CERTIFICATE REQUEST"}
@@ -324,9 +327,74 @@ def parse_pkcs7_der(data: bytes) -> list[bytes]:
     return certs
 
 
+_PKCS12_PRF_HASH = {
+    "SHA-1": "sha1", "SHA-224": "sha224", "SHA-256": "sha256",
+    "SHA-384": "sha384", "SHA-512": "sha512",
+}
+
+
+def _pkcs12_try_decrypt(buf: bytes, alg_node: Node, ciphertext: bytes) -> bytes | None:
+    """Decrypt an empty-password PKCS#12 EncryptedData SafeContents.
+
+    Supports PBES2 (PBKDF2 + AES-CBC) and the legacy PKCS#12
+    pbeWithSHA1And3-KeyTripleDES-CBC scheme. Returns unpadded plaintext DER bytes
+    or None if unsupported/undecryptable. Never outputs secrets.
+    """
+    try:
+        oid, params = _parse_algid(buf, alg_node)
+        if oid == "1.2.840.113549.1.5.13" and params is not None:  # PBES2
+            pits = children(buf, params)
+            if len(pits) < 2:
+                return None
+            kdf_oid, kdf_params = _parse_algid(buf, pits[0])
+            if kdf_oid != "1.2.840.113549.1.5.12" or kdf_params is None:
+                return None
+            kitems = children(buf, kdf_params)
+            if len(kitems) < 2 or kitems[0].tag != 0x04 or kitems[1].tag != 0x02:
+                return None
+            salt = kitems[0].content(buf)
+            iterations = decode_uint(buf, kitems[1])
+            prf = "sha1"
+            klen = None
+            for it in kitems[2:]:
+                if it.tag == 0x02:
+                    klen = decode_uint(buf, it)
+                elif it.tag == 0x10:
+                    prf_oid, _ = _parse_algid(buf, it)
+                    prf = _PKCS12_PRF_HASH.get(_PBKDF2_PRF_OIDS.get(prf_oid, ""), "sha1")
+            enc_oid, enc_params = _parse_algid(buf, pits[1])
+            cipher = _ENCRYPTION_OIDS.get(enc_oid)
+            if not cipher or not cipher.startswith("AES-"):
+                return None
+            if enc_params is None or enc_params.tag != 0x04:
+                return None
+            iv = enc_params.content(buf)
+            keylen = {"AES-128-CBC": 16, "AES-192-CBC": 24, "AES-256-CBC": 32}.get(cipher)
+            if keylen is None:
+                return None
+            if klen and klen != keylen:
+                keylen = int(klen)
+            key = pbkdf2(b"", salt, iterations, keylen, prf)
+            return unpad_pkcs7(aes_cbc_decrypt(key, iv, ciphertext), 16)
+        if oid in ("1.2.840.113549.1.12.1.3", "1.2.840.113549.1.12.1.4") and params is not None:
+            pits = children(buf, params)
+            if len(pits) < 2 or pits[0].tag != 0x04 or pits[1].tag != 0x02:
+                return None
+            salt = pits[0].content(buf)
+            iterations = decode_uint(buf, pits[1])
+            # Empty password: PKCS#12 KDF uses an empty BMPString body.
+            key = pkcs12_kdf(b"", salt, iterations, 1, 24, "sha1")
+            iv = pkcs12_kdf(b"", salt, iterations, 2, 8, "sha1")
+            return unpad_pkcs7(des_cbc_decrypt(key, iv, ciphertext, triple=True), 8)
+    except Exception:
+        return None
+    return None
+
+
 def _pkcs12_collect_certs(data: bytes) -> tuple[list[bytes], dict[str, Any]]:
     certs: list[bytes] = []
     info: dict[str, Any] = {}
+    saw_bag = [False]
 
     def walk_safe_contents(seq_node: Node, buf: bytes, depth: int = 0) -> None:
         if depth > 8:
@@ -338,6 +406,9 @@ def _pkcs12_collect_certs(data: bytes) -> tuple[list[bytes], dict[str, Any]]:
             if not items:
                 continue
             bag_oid = decode_oid(buf, items[0]) if items[0].tag == 0x06 else ""
+            if bag_oid in ("1.2.840.113549.1.12.10.1.1", "1.2.840.113549.1.12.10.1.2",
+                           "1.2.840.113549.1.12.10.1.3", "1.2.840.113549.1.12.10.1.6"):
+                saw_bag[0] = True
             if bag_oid == "1.2.840.113549.1.12.10.1.3":  # certBag
                 if len(items) >= 2 and items[1].cls == 2 and items[1].tag == 0:
                     cits = children(buf, items[1])
@@ -370,24 +441,28 @@ def _pkcs12_collect_certs(data: bytes) -> tuple[list[bytes], dict[str, Any]]:
         if not top:
             return certs, info
         ci_node = None
+        is_pfx = False
         if top[0].tag == 0x06:
             ci_node = outer
         elif len(top) >= 2 and top[0].tag == 0x02 and top[1].tag == 0x10:
             # PKCS#12 PFX ::= SEQUENCE { version INTEGER, authSafe ContentInfo, ... }
             ci_node = top[1]
+            is_pfx = True
         if ci_node is None:
             return certs, info
         ci_items = children(data, ci_node)
         if not ci_items or ci_items[0].tag != 0x06:
             return certs, info
         ct = decode_oid(data, ci_items[0])
-        if ct == "1.2.840.113549.1.7.3":  # encryptedData (encrypted PKCS#7)
-            info.update({"format": "PKCS12", "encrypted": True, "keys": 0})
+        if ct in ("1.2.840.113549.1.7.3", "1.2.840.113549.1.7.6"):  # encryptedData
+            if is_pfx:
+                info.update({"format": "PKCS12", "encrypted": True, "keys": 0})
             return certs, info
         if ct != "1.2.840.113549.1.7.1":  # data
             return certs, info
-        info.update({"format": "PKCS12", "encrypted": False, "keys": 0})
         if len(ci_items) < 2:
+            if is_pfx:
+                info.update({"format": "PKCS12", "encrypted": False, "keys": 0})
             return certs, info
         explicit = children(data, ci_items[1]) if ci_items[1].constructed else []
         if not explicit:
@@ -414,6 +489,32 @@ def _pkcs12_collect_certs(data: bytes) -> tuple[list[bytes], dict[str, Any]]:
                     walk_safe_contents(inner, inner_bytes)
             elif content_type in ("1.2.840.113549.1.7.3", "1.2.840.113549.1.7.6"):
                 info["encrypted"] = True
+                decrypted: bytes | None = None
+                try:
+                    ex = children(auth_safe_bytes, its[1]) if its[1].constructed else []
+                    if ex:
+                        ed = ex[0]
+                        eits = children(auth_safe_bytes, ed)
+                        eci = next((x for x in eits if x.tag == 0x10), None)
+                        if eci is not None:
+                            eci_items = children(auth_safe_bytes, eci)
+                            alg_node = next((x for x in eci_items if x.tag == 0x10), None)
+                            enc_node = eci_items[2] if len(eci_items) > 2 else None
+                            if alg_node is not None and enc_node is not None:
+                                decrypted = _pkcs12_try_decrypt(
+                                    auth_safe_bytes, alg_node, enc_node.content(auth_safe_bytes)
+                                )
+                except (DerError, IndexError):
+                    decrypted = None
+                if decrypted:
+                    try:
+                        sub = read_node(decrypted, 0)
+                        if sub.tag == 0x10:
+                            walk_safe_contents(sub, decrypted)
+                    except DerError:
+                        pass
+        if is_pfx or saw_bag[0] or certs or info.get("keys"):
+            info.update({"format": "PKCS12", "encrypted": bool(info.get("encrypted")), "keys": int(info.get("keys", 0))})
     except (DerError, IndexError):
         pass
     return certs, info
@@ -424,7 +525,8 @@ def _pkcs12_collect_certs(data: bytes) -> tuple[list[bytes], dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 PGP_ALGOS = {1: "RSA", 2: "RSA", 3: "RSA", 16: "ElGamal", 17: "DSA", 18: "ECDH", 19: "ECDSA",
-             22: "EdDSA", 25: "X25519", 26: "X448", 27: "Ed25519", 28: "Ed448"}
+             22: "EdDSA", 25: "X25519", 26: "X448", 27: "Ed25519", 28: "Ed448",
+             30: "Composite-ML-DSA", 35: "Composite-ML-KEM", 100: "Composite-ML-KEM"}
 
 
 def _pgp_mpi_bits(buf: bytes, offset: int) -> tuple[int, int]:
@@ -516,7 +618,7 @@ def parse_pgp_packets(buf: bytes) -> list[dict[str, Any]]:
                     "tag": tag,
                     "kind": "private-key" if tag in (5, 7) else "public-key",
                     "version": version,
-                    "algorithm": PGP_ALGOS.get(algo, algo),
+                    "algorithm": PGP_ALGOS.get(algo) or (f"OpenPGP-{algo}" if algo is not None else None),
                     "keySize": key_bits,
                     "curve": curve,
                     "created": rfc3339(datetime.fromtimestamp(created, tz=timezone.utc)) if created else None,
@@ -609,14 +711,42 @@ def _algid_key_facts(alg_oid: str, params: Node | None, buf: bytes) -> dict[str,
         facts["keyType"] = "Ed25519"; facts["keySize"] = 256
     elif alg_oid == "1.3.101.113":
         facts["keyType"] = "Ed448"; facts["keySize"] = 448
+    elif alg_oid in ("1.0.18033.2.2.7.1", "1.0.18033.2.2.7.2"):
+        facts["keyType"] = "FrodoKEM-976" if alg_oid.endswith(".1") else "FrodoKEM-1344"
+    elif alg_oid == "1.2.156.10197.1.301":
+        facts["keyType"] = "SM2"
+        facts["keySize"] = 256
+        facts["curve"] = "SM2"
+        facts["curveRegistry"] = registry.canonical_curve("SM2") or "oscaa/SM2"
     return facts
 
 
 _ENCRYPTION_OIDS = {
-    "2.16.840.1.101.3.4.1.2": "aes128-CBC", "2.16.840.1.101.3.4.1.22": "aes192-CBC",
-    "2.16.840.1.101.3.4.1.42": "aes256-CBC", "2.16.840.1.101.3.4.1.6": "aes128-GCM",
-    "2.16.840.1.101.3.4.1.26": "aes192-GCM", "2.16.840.1.101.3.4.1.46": "aes256-GCM",
+    "2.16.840.1.101.3.4.1.2": "AES-128-CBC", "2.16.840.1.101.3.4.1.22": "AES-192-CBC",
+    "2.16.840.1.101.3.4.1.42": "AES-256-CBC", "2.16.840.1.101.3.4.1.6": "AES-128-GCM",
+    "2.16.840.1.101.3.4.1.26": "AES-192-GCM", "2.16.840.1.101.3.4.1.46": "AES-256-GCM",
     "1.2.840.113549.3.7": "3DES-CBC", "1.2.840.113549.3.2": "RC2-CBC",
+    "1.3.14.3.2.7": "DES-CBC",
+}
+_SCRYPT_KDF_OID = "1.3.6.1.4.1.11591.4.11"
+_PBKDF2_PRF_OIDS = {
+    "1.2.840.113549.2.7": "SHA-1", "1.2.840.113549.2.8": "SHA-224",
+    "1.2.840.113549.2.9": "SHA-256", "1.2.840.113549.2.10": "SHA-384",
+    "1.2.840.113549.2.11": "SHA-512",
+}
+# PBES1 (PKCS#5) and PKCS#12 PBE algorithms: oid -> (kdf, digest, cipher)
+_PBE1_OIDS = {
+    "1.2.840.113549.1.5.3": ("PBKDF1", "MD5", "DES-CBC"),
+    "1.2.840.113549.1.5.4": ("PBKDF1", "MD5", "RC2-CBC"),
+    "1.2.840.113549.1.5.6": ("PBKDF1", "SHA-1", "DES-CBC"),
+    "1.2.840.113549.1.5.10": ("PBKDF1", "SHA-1", "RC2-CBC"),
+    "1.2.840.113549.1.5.11": ("PBKDF1", "SHA-1", "RC2-CBC"),
+    "1.2.840.113549.1.12.1.1": ("PKCS12-KDF", "SHA-1", "RC4"),
+    "1.2.840.113549.1.12.1.2": ("PKCS12-KDF", "SHA-1", "RC4"),
+    "1.2.840.113549.1.12.1.3": ("PKCS12-KDF", "SHA-1", "3DES-CBC"),
+    "1.2.840.113549.1.12.1.4": ("PKCS12-KDF", "SHA-1", "3DES-CBC"),
+    "1.2.840.113549.1.12.1.5": ("PKCS12-KDF", "SHA-1", "RC2-CBC"),
+    "1.2.840.113549.1.12.1.6": ("PKCS12-KDF", "SHA-1", "RC2-CBC"),
 }
 
 
@@ -633,18 +763,54 @@ def _describe_encrypted_pkcs8(der: bytes) -> dict[str, Any]:
                     kdf_oid, kdf_params = _parse_algid(der, pits[0])
                     if kdf_oid == "1.2.840.113549.1.5.12":
                         info["kdf"] = "PBKDF2"
+                        info["kdfDigest"] = "SHA-1"
                         if kdf_params is not None:
                             kitems = children(der, kdf_params)
-                            if kitems:
+                            # PBKDF2-params ::= SEQUENCE { salt OCTET STRING,
+                            #   iterationCount INTEGER, keyLength INTEGER OPTIONAL,
+                            #   prf AlgorithmIdentifier DEFAULT hmacWithSHA1 }
+                            if len(kitems) >= 2 and kitems[1].tag == 0x02:
                                 try:
-                                    info["kdfIterations"] = str(decode_uint(der, kitems[0]))
+                                    info["kdfIterations"] = str(decode_uint(der, kitems[1]))
                                 except Exception:
                                     pass
+                            for it in kitems[2:]:
+                                if it.tag == 0x10:
+                                    prf_oid, _ = _parse_algid(der, it)
+                                    if prf_oid in _PBKDF2_PRF_OIDS:
+                                        info["kdfDigest"] = _PBKDF2_PRF_OIDS[prf_oid]
+                                    break
+                    elif kdf_oid == _SCRYPT_KDF_OID:
+                        info["kdf"] = "scrypt"
+                        if kdf_params is not None:
+                            kitems = children(der, kdf_params)
+                            # scrypt-params ::= SEQUENCE { salt OCTET STRING,
+                            #   costParameter INTEGER, blockSize INTEGER,
+                            #   parallelizationParameter INTEGER, keyLength OPTIONAL }
+                            try:
+                                if len(kitems) >= 4 and kitems[1].tag == 0x02:
+                                    info["kdfCost"] = str(decode_uint(der, kitems[1]))
+                                if len(kitems) >= 4 and kitems[2].tag == 0x02:
+                                    info["kdfBlockSize"] = str(decode_uint(der, kitems[2]))
+                                if len(kitems) >= 4 and kitems[3].tag == 0x02:
+                                    info["kdfParallelization"] = str(decode_uint(der, kitems[3]))
+                            except Exception:
+                                pass
                 if len(pits) > 1 and pits[1].tag == 0x10:
                     enc_oid, _ = _parse_algid(der, pits[1])
                     info["cipher"] = _ENCRYPTION_OIDS.get(enc_oid, enc_oid)
             elif aoid in _ENCRYPTION_OIDS:
                 info["cipher"] = _ENCRYPTION_OIDS[aoid]
+            elif aoid in _PBE1_OIDS:
+                kdf, digest, cipher = _PBE1_OIDS[aoid]
+                info.update({"kdf": kdf, "kdfDigest": digest, "cipher": cipher})
+                if aparams is not None and aparams.tag == 0x10:
+                    pits = children(der, aparams)
+                    if len(pits) >= 2 and pits[1].tag == 0x02:
+                        try:
+                            info["kdfIterations"] = str(decode_uint(der, pits[1]))
+                        except Exception:
+                            pass
     except DerError:
         pass
     return info
@@ -652,9 +818,30 @@ def _describe_encrypted_pkcs8(der: bytes) -> dict[str, Any]:
 
 def describe_key_der(der: bytes, label: str = "", *, encrypted: bool = False) -> dict[str, Any]:
     """Describe a DER private/public key without exposing key material."""
-    info: dict[str, Any] = {"kind": "private-key", "format": "DER", "keyEncrypted": encrypted}
     lab = label.upper()
+    if lab in ("PUBLIC KEY", "RSA PUBLIC KEY"):
+        info: dict[str, Any] = {
+            "kind": "public-key",
+            "format": "SPKI" if lab == "PUBLIC KEY" else "PKCS1",
+            "keyEncrypted": False,
+        }
+    elif lab == "RSA PRIVATE KEY":
+        info = {"kind": "private-key", "format": "PKCS1", "keyEncrypted": bool(encrypted)}
+    elif lab == "EC PRIVATE KEY":
+        info = {"kind": "private-key", "format": "SEC1", "keyEncrypted": bool(encrypted)}
+    elif lab == "DSA PRIVATE KEY":
+        info = {"kind": "private-key", "format": "PKCS1", "keyEncrypted": bool(encrypted)}
+    elif lab == "OPENSSH PRIVATE KEY":
+        info = {"kind": "private-key", "format": "OpenSSH", "keyEncrypted": bool(encrypted)}
+    elif lab == "ENCRYPTED PRIVATE KEY":
+        info = {"kind": "private-key", "format": "ENCRYPTED-PKCS8", "keyEncrypted": True}
+    elif lab == "PRIVATE KEY":
+        info = {"kind": "private-key", "format": "PKCS8", "keyEncrypted": bool(encrypted)}
+    else:
+        info = {"kind": "private-key", "format": "DER", "keyEncrypted": bool(encrypted)}
     try:
+        if not der:
+            return info
         outer = read_node(der, 0)
         if lab == "ENCRYPTED PRIVATE KEY" or encrypted and lab == "PRIVATE KEY":
             info.update(_describe_encrypted_pkcs8(der))
@@ -750,17 +937,31 @@ def describe_key_der(der: bytes, label: str = "", *, encrypted: bool = False) ->
             if info.get("keyType") == "ECDSA" and info.get("curve") and not info.get("keySize"):
                 info["keySize"] = {"P-256": 256, "P-384": 384, "P-521": 521}.get(info["curve"], None)
             return info
-        # PKCS#1 RSAPublicKey without label: SEQUENCE { n INTEGER, e INTEGER }
+        # PKCS#1 RSAPublicKey without label: SEQUENCE { n INTEGER, e INTEGER }.
+        # Require a plausible odd RSA exponent; DH parameters are also a pair of
+        # INTEGERs but commonly have generator 2, and 3-item parameter sets are
+        # not RSA keys.
         if len(its) == 2 and its[0].tag == 0x02 and its[1].tag == 0x02:
-            info["kind"] = "public-key"
-            info["format"] = "PKCS1"
-            info["keyType"] = "RSA"
-            info["keySize"] = decode_uint(der, its[0]).bit_length()
-            info["rsaExponent"] = decode_uint(der, its[1])
-            info["keyDerB64"] = base64.b64encode(der).decode("ascii")
+            n_bits = decode_uint(der, its[0]).bit_length()
+            e_val = decode_uint(der, its[1])
+            if n_bits >= 512 and (e_val == 3 or (e_val >= 17 and e_val % 2 == 1)):
+                info["kind"] = "public-key"
+                info["format"] = "PKCS1"
+                info["keyType"] = "RSA"
+                info["keySize"] = n_bits
+                info["rsaExponent"] = e_val
+                info["keyDerB64"] = base64.b64encode(der).decode("ascii")
+                return info
             return info
-        # PKCS#1 RSAPrivateKey (no label): SEQUENCE {version, n, e, ...}
-        if len(its) >= 3 and its[0].tag == 0x02 and its[1].tag == 0x02:
+        # Traditional DSA private key without label:
+        # SEQUENCE { version, p, q, g, pub, priv } (6 INTEGERs)
+        if len(its) == 6 and all(x.tag == 0x02 for x in its):
+            info["format"] = "PKCS1"
+            info["keyType"] = "DSA"
+            info["keySize"] = decode_uint(der, its[1]).bit_length()
+            return info
+        # PKCS#1 RSAPrivateKey (no label): SEQUENCE {version, n, e, d, p, q, ...} (>=9 INTEGERs)
+        if len(its) >= 9 and all(x.tag == 0x02 for x in its):
             info["format"] = "PKCS1"
             info["keyType"] = "RSA"
             info["keySize"] = decode_uint(der, its[1]).bit_length()
@@ -916,11 +1117,38 @@ def parse_crypto_text(text: str, path: str, ext: str | None = None) -> ParsedCry
                 csr["pemLine"] = line
                 parsed.csrs.append(csr)
         elif label in PEM_KEY_LABELS:
+            if not blk.der:
+                continue
             if label == "OPENSSH PRIVATE KEY":
                 info = _parse_openssh_private(blk.der)
             else:
                 info = describe_key_der(blk.der, label, encrypted=blk.encrypted)
             info = dict(info)
+            # Unparseable public-key blocks (e.g. empty header/footer constants
+            # in source code) must not be reported as private key material.
+            if label in ("PUBLIC KEY", "RSA PUBLIC KEY") and not (
+                info.get("keyType") or info.get("algorithmOid") or info.get("keySize")
+                or info.get("spkiSha256")
+            ):
+                continue
+            if not (info.get("keyType") or info.get("algorithmOid") or info.get("keySize")
+                    or info.get("keyEncrypted") or info.get("spkiSha256")):
+                continue
+            # Legacy OpenSSL encrypted PEM: Proc-Type / DEK-Info headers carry the
+            # symmetric cipher name in plaintext even though the key DER is encrypted.
+            for hname, hval in (blk.headers or {}).items():
+                if hname.lower() == "dek-info" and hval:
+                    ciph = hval.split(",", 1)[0].strip()
+                    clow = ciph.lower()
+                    if clow.startswith("des-ede3") or clow.startswith("des3"):
+                        ciph = "3DES-CBC"
+                    elif clow.startswith("des"):
+                        ciph = "DES-CBC"
+                    elif clow.startswith("aes-"):
+                        ciph = ciph.upper()
+                    info["cipher"] = ciph
+                    info["keyEncrypted"] = True
+                    break
             info["line"] = line
             info["pemLabel"] = label
             info["encrypted"] = bool(blk.encrypted or info.get("keyEncrypted"))
@@ -976,6 +1204,7 @@ def parse_crypto_binary(data: bytes, path: str, ext: str | None = None) -> Parse
     if data[:1] == b"\x30":
         # X.509 certificate or concatenated DER certificate bundle (e.g. CA roots bundle.der)
         bundle: list[dict[str, Any]] = []
+        bad_cert: dict[str, Any] | None = None
         off = 0
         while off < len(data):
             while off < len(data) and data[off] in (0x00, 0x09, 0x0A, 0x0D, 0x20):
@@ -991,11 +1220,24 @@ def parse_crypto_binary(data: bytes, path: str, ext: str | None = None) -> Parse
             der_slice = data[off:node.end]
             rec = parse_certificate_der(der_slice, file_extension=ext)
             if not rec.get("readable"):
+                # Preserve malformed certificate files as unreadable certificate
+                # entries (certificate-like TBS fields observed), while CRLs,
+                # keys and parameter blobs (no tbsSha256/serial) stay ignored.
+                if rec.get("tbsSha256") and rec.get("serialNumber") is not None:
+                    bad_cert = rec
                 break
             bundle.append(rec)
             off = node.end
         if bundle:
             parsed.certs.extend(bundle)
+            return parsed
+        if bad_cert is not None:
+            parsed.unreadable.append({
+                "sha256": bad_cert.get("derSha256") or hashlib.sha256(data).hexdigest(),
+                "name": "certificate",
+                "reason": ",".join(bad_cert.get("parseIssues") or ["malformed-encoding"]),
+                "line": None,
+            })
             return parsed
         # PKCS#12 (PFX wrapper) / ContentInfo PKCS#7
         try:

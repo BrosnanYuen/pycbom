@@ -57,9 +57,9 @@ def _go_imports(src) -> dict[str, str]:
         out[local] = path
 
     for m in re.finditer(r'^\s*import\s+(?:[A-Za-z_]\w*|\.)\s+"([^"]+)"', text, re.M):
-        add_line(m.group(0))
+        add_line(re.sub(r"^\s*import\s+", "", m.group(0)))
     for m in re.finditer(r'^\s*import\s+"([^"]+)"', text, re.M):
-        add_line(m.group(0))
+        add_line(re.sub(r"^\s*import\s+", "", m.group(0)))
     for m in re.finditer(r"import\s*\((.*?)\)", text, re.S):
         for line in m.group(1).splitlines():
             if '"' in line and not line.strip().startswith("//"):
@@ -247,6 +247,8 @@ def detect_go(ctx: DetectionContext, src) -> None:
                 elif path.endswith("/chacha20poly1305"):
                     raw = "XChaCha20-Poly1305" if "NewX" == fn else "ChaCha20-Poly1305"
                     add_algo(ctx, src, pos, raw, "py.go.xcrypto", functions=["encrypt", "decrypt"])
+                elif path.endswith("/chacha20"):
+                    add_algo(ctx, src, pos, "ChaCha20", "py.go.xcrypto", functions=["encrypt", "decrypt"])
                 elif path.endswith("/curve25519"):
                     add_algo(ctx, src, pos, "X25519", "py.go.xcrypto", functions=["keyderive"])
                 elif path.endswith("/ed25519"):
@@ -324,6 +326,15 @@ def detect_go(ctx: DetectionContext, src) -> None:
             add_algo(ctx, src, xm.start(), "X25519", "py.go.jwt", functions=["keyderive"])
             add_algo(ctx, src, xm.start(), "ML-KEM-768", "py.go.jwt", functions=["keyderive"])
             add_algo(ctx, src, xm.start(), "combiner", "py.go.jwt", functions=["keyderive"])
+    # Hybrid post-quantum TLS key-exchange groups (including test constants).
+    for m in re.finditer(r"\b(X25519MLKEM768|SecP256r1MLKEM768|P256MLKEM768)\b", masked, re.I):
+        tok = m.group(1).lower()
+        if tok.startswith("x25519"):
+            add_algo(ctx, src, m.start(), "X25519", "py.go.tls.config", functions=["keyderive"])
+        else:
+            add_algo(ctx, src, m.start(), "ECDH", "py.go.tls.config", curve="P-256", functions=["keyderive"])
+        add_algo(ctx, src, m.start(), "ML-KEM-768", "py.go.tls.config", functions=["keyderive"])
+        add_algo(ctx, src, m.start(), "combiner", "py.go.tls.config", functions=["keyderive"])
 
     # --- Go JWT token constants anywhere ------------------------------------
     from ..crypto.registry import expand_jose_label

@@ -13,6 +13,7 @@ from ..engine.lang import (
     NAME_LANG,
     detect_config_format,
     detect_language,
+    detect_shebang_language,
 )
 from ..models import ScanConfig
 
@@ -24,7 +25,7 @@ DEFAULT_SKIP_DIRS = {
     "coverage", ".nyc_output", "bin", "target",
     "examples", "example", "samples", "sample", "demo", "demos",
     "mock", "mocks", "fixtures", "testdata", "test-fixtures",
-    ".terraform", ".tox", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    ".terraform", ".tox", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".chen",
     "site-packages", ".egg-info", "third_party",
 }
 
@@ -33,7 +34,7 @@ CERT_EXTS = {
     ".p7a", ".p7r", ".spc", ".p8", ".p10", ".csr", ".p12", ".pfx", ".jks", ".jceks",
     ".truststore", ".keystore", ".bks", ".uber", ".asc", ".gpg", ".pgp", ".jwk",
     ".jwks", ".ca-bundle", ".cert", ".cacert", ".chain", ".fullchain", ".ppk",
-    ".kbx",
+    ".kbx", ".cms", ".stl",
 }
 
 CERT_NAMES = {
@@ -172,6 +173,13 @@ def _classify_file(path: Path, rel: str) -> DiscoveredFile:
         kind = "manifest"
     else:
         language = detect_language(path)
+        if language is None and ext in ("", ".template", ".prf", ".inc", ".bash", ".sh"):
+            try:
+                with path.open("rb") as fh:
+                    head = fh.read(160)
+                language = detect_shebang_language(head)
+            except OSError:
+                language = None
         if language:
             kind = "source"
         else:
@@ -179,7 +187,23 @@ def _classify_file(path: Path, rel: str) -> DiscoveredFile:
             if config_format:
                 kind = "config"
             elif ext in BINARY_EXTS:
-                kind = "binary"
+                # Small DER-encoded containers with generic .bin extensions (CMS/PKCS#7
+                # test fixtures) are often certificate bundles; sniff the SEQUENCE tag.
+                if ext == ".bin":
+                    try:
+                        if path.stat().st_size <= 4 * 1024 * 1024:
+                            with path.open("rb") as fh:
+                                head = fh.read(8)
+                            if head[:1] == b"\x30":
+                                kind = "cert"
+                            else:
+                                kind = "binary"
+                        else:
+                            kind = "binary"
+                    except OSError:
+                        kind = "binary"
+                else:
+                    kind = "binary"
             elif ext in (".md", ".markdown", ".rst", ".txt", ".csv", ".tsv", ".log", ".lock"):
                 kind = "other"
 

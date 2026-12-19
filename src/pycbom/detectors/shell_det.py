@@ -153,8 +153,21 @@ def _detect_shell_assignments(ctx, src, pos: int, line: str) -> None:
     raw = _strip_shell_comment(line).strip()
     if not raw:
         return
-    if re.match(r"^(?:echo|printf|_info|_err|_debug|_notice|_warn|log|logger|return|exit)\b", raw):
+    if re.match(r"^(?:@test\b|assert_\w+\b|stub\b|(?:[A-Za-z0-9_]*_)?(?:echo|err|info|debug|notice|warn|usage)\b|"
+                r"echo|printf|log|logger|return|exit|unstub)\b", raw):
         return
+    # Remove digest literals/URLs/echo-message arguments before extracting tokens;
+    # these are not algorithm-selection syntax (e.g. FROM image@sha256:...).
+    scan_raw = re.sub(r"@?(?:sha256|sha384|sha512|md5):(?=[0-9a-fA-F$(])[0-9a-fA-F$()]*", " ", raw)
+    scan_raw = re.sub(r"@?(?:sha256|sha512|md5):[0-9a-fA-F]{16,}", " ", scan_raw)
+    scan_raw = re.sub(r"@(?:sha256|sha384|sha512):[^\s'\"]*", " ", scan_raw)
+    # Regex/pattern fragments such as 'sha256:[0-9a-f]{64}' are not digest use.
+    scan_raw = re.sub(r"\b(?:sha256|sha384|sha512|md5):(?=[\[\]{}*?+\\])", " ", scan_raw)
+    scan_raw = re.sub(r"(?:https?|ftp|git|ssh)://[^\s'\"]+", " ", scan_raw)
+    scan_raw = re.sub(
+        r"\b(?:nvm_echo|nvm_err|nvm_echo_no_colour|_err|_info|_debug|_notice|_warn|_usage|echo|printf)\b[^\n;|&]*",
+        " ", scan_raw,
+    )
     values: list[str] = []
     # VAR=value (including export/local/readonly)
     m = re.match(r"^(?:export\s+|local\s+|readonly\s+|declare\s+(?:-[a-zA-Z]+\s+)?)?[A-Za-z_][A-Za-z0-9_]*=([^;|&\s]+)", raw)
@@ -170,7 +183,7 @@ def _detect_shell_assignments(ctx, src, pos: int, line: str) -> None:
                 if p:
                     values.append(p)
     # additional literal tokens on the line (comparisons, function args, case labels)
-    for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.+/-]*", raw):
+    for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9_.+/-]*", scan_raw):
         values.append(tok)
     for val in values:
         low = val.lower()
@@ -194,6 +207,15 @@ def _detect_shell_assignments(ctx, src, pos: int, line: str) -> None:
             strong = {"ed25519": "Ed25519", "ed448": "Ed448", "x25519": "X25519", "x448": "X448"}[low]
         elif re.fullmatch(r"aes-(?:128|192|256)-(?:cbc|gcm|ctr|ecb|ofb|cfb)", low):
             strong = val.upper()
+        elif re.fullmatch(r"chacha20(?:-ietf)?-poly1305", low):
+            strong = "ChaCha20-Poly1305"
+        elif re.search(r"(?:^|[_-])(?:AES|ARIA|CAMELLIA|CHACHA20|3DES|DES|RC4)[-_0-9]", val) and "-" in val:
+            suites = parse_openssl_cipher_list(val)
+            if suites:
+                for suite in suites:
+                    for part in suite.get("parts", []):
+                        add_algo(ctx, src, pos, part, "py.shell.algorithm")
+                continue
         elif re.fullmatch(r"(?:sha1|sha224|sha256|sha384|sha512|sha3-256|md5)", low):
             strong = {"sha1": "SHA-1", "sha224": "SHA-224", "sha256": "SHA-256", "sha384": "SHA-384",
                       "sha512": "SHA-512", "sha3-256": "SHA3-256", "md5": "MD5"}[low]
@@ -383,6 +405,27 @@ def _handle_openssl(ctx, src, pos, args, rule_suffix=None) -> None:
                 category="Protocol", severity="medium", confidence="high",
                 evidence_kind="config-directive", location=_loc(ctx, src, pos, sym),
             )
+    elif sub == "pkcs8":
+        for flag in ("-v2", "-v1"):
+            v = paired(flag)
+            if not v:
+                continue
+            low = v.lower()
+            if low.startswith("pbe-"):
+                if "3des" in low or "3-key" in low:
+                    add("3DES-CBC", functions=["encrypt"])
+                elif "rc2" in low:
+                    add("RC2-CBC", functions=["encrypt"])
+                elif "des" in low:
+                    add("DES-CBC", functions=["encrypt"])
+                elif "aes" in low:
+                    add(v[4:], functions=["encrypt"])
+            else:
+                add(v, functions=["encrypt"])
+        for flag in ("-v2prf", "-v1prf"):
+            v = paired(flag)
+            if v:
+                add(v.replace("hmacWith", ""), functions=["digest"])
     elif sub == "pkcs12":
         for flag in ("-certpbe", "-keypbe"):
             v = paired(flag)
@@ -415,7 +458,7 @@ def _handle_openssl(ctx, src, pos, args, rule_suffix=None) -> None:
         for a in rest:
             if a.startswith("-"):
                 low = a[1:].lower()
-                if low.startswith(("aes-", "des3", "rc4", "chacha", "bf-")):
+                if low.startswith(("aes", "des3", "des-ede", "rc4", "chacha", "bf-")):
                     add(low)
                 elif low in ("sha1", "sha256", "sha512", "md5"):
                     add(low)
@@ -833,7 +876,8 @@ def detect_shell(ctx: DetectionContext, src) -> None:
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        masked_line = src.masked[offset:offset + len(line)] if offset < len(src.masked) else ""
+        if not stripped or stripped.startswith("#") or not masked_line.strip():
             offset += len(line)
             i += 1
             continue
@@ -882,6 +926,79 @@ def _iter_tokens(text: str) -> list[list[str]]:
     if cur:
         cmds.append(cur)
     return cmds
+
+
+def detect_tcl(ctx: DetectionContext, src) -> None:
+    """Lightweight Tcl crypto detector (TLS cipher lists and OpenSSL invocations)."""
+    text = src.text
+    lines = text.splitlines(keepends=True)
+    # 1) logical lines (join trailing backslash continuations) containing openssl
+    offset = 0
+    i = 0
+    while i < len(lines):
+        start = offset
+        logical = lines[i]
+        offset += len(lines[i])
+        while logical.rstrip("\r\n").endswith("\\") and i + 1 < len(lines):
+            i += 1
+            logical += lines[i]
+            offset += len(lines[i])
+        raw = logical.strip()
+        if raw and not raw.lstrip().startswith("#") and any(k in raw for k in ("openssl", "ssh-keygen", "curl")):
+            # strip Tcl command wrappers
+            cmd_text = re.sub(r"^\s*(?:exec\s+)?(?:-ignorestderr\s+)?", "", raw)
+            # drop leading Tcl words if any
+            for cmd in _iter_tokens(cmd_text):
+                while cmd and cmd[0] in ("exec", "-ignorestderr"):
+                    cmd = cmd[1:]
+                if cmd and cmd[0] in ("openssl", "ssh-keygen", "curl"):
+                    _handle_command(ctx, src, start, cmd)
+        i += 1
+
+    # 2) tls-ciphers / -cipher / cipher variables (respect OpenSSL ! - + exclusions)
+    for m in re.finditer(r"(?:tls-ciphersuites|tls-ciphers|--tls-ciphers|-cipher)\s+\"?([^\"\n}]+)\"?", text):
+        val = m.group(1).strip().strip("'\"")
+        if not val:
+            continue
+        for suite in parse_openssl_cipher_list(val):
+            for part in suite.get("parts", []):
+                add_algo(ctx, src, m.start(), part, "py.shell.algorithm")
+    # variables explicitly holding cipher suites (e.g. set ecdhe_ciphers ...)
+    for m in re.finditer(r"(?im)^\s*set\s+[A-Za-z0-9_]*(?:cipher|ciphers|suites)[A-Za-z0-9_]*\s+\"?([^\"\s}\n]+)\"?", text):
+        val = m.group(1).strip().strip("'\"")
+        if val.startswith(("-", "!", "+")):
+            # parse full list tokens so -ALL:AES... works but !/- exclusions are honoured
+            pass
+        for suite in parse_openssl_cipher_list(val):
+            for part in suite.get("parts", []):
+                add_algo(ctx, src, m.start(), part, "py.shell.algorithm")
+    # 3) TLS groups / protocols directives
+    for m in re.finditer(r"(?:tls-groups|--tls-groups|groups|curves)\s+\"?([^\"\n}]+)\"?", text, re.I):
+        val = m.group(1).strip().strip("'\"").split("]")[0].strip()
+        if not val:
+            continue
+        for group in parse_group_list(val):
+            for part in group.get("parts", []):
+                add_algo(ctx, src, m.start(), part, "py.shell.algorithm", curve=group.get("curve"))
+    for m in re.finditer(r"(?:tls-protocols|--tls-protocols)\s+\"?([^\"\n}]+)\"?", text, re.I):
+        val = m.group(1).strip().strip("'\"")
+        for tok in re.split(r"\s+", val):
+            ver = {"tlsv1": "1.0", "tlsv1.0": "1.0", "tlsv1.1": "1.1", "tlsv1.2": "1.2",
+                   "tlsv1.3": "1.3"}.get(tok.lower())
+            if ver:
+                weak = ver in ("1.0", "1.1")
+                ctx.add_protocol(
+                    "tls", version=ver, location=_loc(ctx, src, m.start(), "tcl tls-protocols"),
+                    rule_id="py.shell.openssl.tls" if weak else "py.shell.openssl",
+                    message=f"Tcl tls-protocols {tok}", severity="medium" if weak else "info",
+                    evidence_kind="config-directive",
+                )
+    # 4) local cipher variables like: set ecdhe_ciphers ECDHE-RSA-AES128-GCM-SHA256
+    for m in re.finditer(r"(?im)^\s*set\s+[A-Za-z0-9_]*(?:cipher|ciphers|suites)[A-Za-z0-9_]*\s+(\S+)", text):
+        val = m.group(1).strip("'\"")
+        for suite in parse_openssl_cipher_list(val):
+            for part in suite.get("parts", []):
+                add_algo(ctx, src, m.start(), part, "py.shell.algorithm")
 
 
 def detect_shell_text(ctx: DetectionContext, src, pos: int, command_text: str, *, rule_suffix: str | None = None) -> None:

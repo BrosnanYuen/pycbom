@@ -31,7 +31,7 @@ LANG_BY_EXT: dict[str, str] = {
     ".c": "c", ".h": "c",
     ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".tpp": "cpp",
     ".php": "php", ".phtml": "php", ".inc": "php",
-    ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".ksh": "shell", ".bats": "shell",
+    ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".ksh": "shell", ".bats": "shell", ".tcl": "tcl",
     ".kt": "kotlin", ".kts": "kotlin",
     ".scala": "scala", ".rb": "ruby", ".swift": "swift",
 }
@@ -61,6 +61,27 @@ def detect_language(path: str | Path) -> str | None:
         return NAME_LANG[name]
     ext = p.suffix.lower()
     return LANG_BY_EXT.get(ext)
+
+
+def detect_shebang_language(head: bytes) -> str | None:
+    """Detect an interpreter language from a leading shebang line."""
+    if not head.startswith(b"#!"):
+        return None
+    try:
+        line = head.split(b"\n", 1)[0][:160].decode("utf-8", errors="ignore").lower()
+    except Exception:
+        return None
+    if re.search(r"(?:^|[\s/])(?:ba|da|k|z|fi|a)?sh(?:\s|$)", line):
+        return "shell"
+    if re.search(r"(?:^|[\s/])python[0-9.]*(?:\s|$)", line):
+        return "python"
+    if re.search(r"(?:^|[\s/])node(?:\s|$)", line):
+        return "javascript"
+    if re.search(r"(?:^|[\s/])ruby(?:\s|$)", line):
+        return "ruby"
+    if re.search(r"(?:^|[\s/])php(?:\s|$)", line):
+        return "php"
+    return None
 
 
 def detect_config_format(path: str | Path) -> str | None:
@@ -101,6 +122,8 @@ def detect_config_format(path: str | Path) -> str | None:
         return "terraform"
     if ext in (".yaml", ".yml"):
         return "yaml"
+    if ext in (".conf", ".cfg"):
+        return "conf"
     return None
 
 

@@ -242,6 +242,13 @@ def parse_spki(data: bytes, spki_node: Node, spki_raw: bytes) -> dict[str, Any]:
             info["keySize"] = 448
             info["keyName"] = "X448"
             info["curveRegistry"] = registry.canonical_curve("x448")
+        elif alg_oid in ("1.0.18033.2.2.7.1", "1.0.18033.2.2.7.2"):
+            info["keyName"] = "FrodoKEM-976" if alg_oid.endswith(".1") else "FrodoKEM-1344"
+        elif alg_oid == "1.2.156.10197.1.301":
+            info["keyName"] = "SM2"
+            info["keySize"] = 256
+            info["curve"] = "SM2"
+            info["curveRegistry"] = registry.canonical_curve("SM2") or "oscaa/SM2"
         else:
             pq = registry.pq_entry_by_oid(alg_oid)
             if pq:

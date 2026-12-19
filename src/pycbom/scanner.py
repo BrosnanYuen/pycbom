@@ -42,6 +42,13 @@ from .version import __version__
 
 
 def _is_pem_text(data: bytes, ext: str | None) -> bool:
+    # Binary DER/ASN.1 containers can contain a literal "-----BEGIN" marker
+    # inside an OCTET STRING payload (e.g. PKCS#7 stream fixtures). Treat clear
+    # DER/TLV magic as binary before searching for PEM armor anywhere.
+    if data[:1] in (b"\x30", b"\x99", b"\x98", b"\x8c", b"\xfe", b"\xce") and len(data) > 1:
+        b1 = data[1]
+        if b1 & 0x80 or b1 < 0x20:
+            return False
     if b"-----BEGIN " in data[:4096] or b"-----BEGIN " in data:
         return True
     if ext == ".json":
@@ -267,7 +274,7 @@ class Scanner:
             if cfg.include_secrets:
                 secrets_det.detect_secrets(ctx, rel, text, scope=df.scope)
             if (cfg.include_certificates or cfg.include_keys) and ("-----BEGIN " in text or (text.lstrip().startswith("{") and ("-----BEGIN" in text))):
-                certs_det.detect_certs(ctx, rel, text, b"", ext=ext)
+                certs_det.detect_certs(ctx, rel, text, b"", ext=ext, allow_unreadable=False)
             if cfg.include_certificates or cfg.include_keys:
                 certs_det.detect_source_pem(ctx, rel, src, ext=ext)
             # embedded base64 TLS material in source is rare; only PEM strings handled above
@@ -288,7 +295,7 @@ class Scanner:
             if cfg.include_secrets:
                 secrets_det.detect_secrets(ctx, rel, text, scope=df.scope)
             if (cfg.include_certificates or cfg.include_keys) and ("-----BEGIN " in text or "tls.crt" in text or "-----BEGIN" in text):
-                certs_det.detect_certs(ctx, rel, text, b"", ext=ext)
+                certs_det.detect_certs(ctx, rel, text, b"", ext=ext, allow_unreadable=False)
             return
 
         if df.kind == "manifest":
@@ -339,7 +346,7 @@ class Scanner:
             if "-----BEGIN " in text:
                 stats.files_scanned += 1
                 stats.bytes_scanned += len(data)
-                certs_det.detect_certs(ctx, rel, text, b"", ext=ext)
+                certs_det.detect_certs(ctx, rel, text, b"", ext=ext, allow_unreadable=False)
             elif cfg.include_secrets and df.scope not in ("documentation",):
                 # scan docs/config-like text for secret assignments/KMS only when it looks like a config/env file
                 name = Path(rel).name.lower()

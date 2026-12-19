@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from ..crypto import registry
+from ..crypto.tls import parse_openssl_cipher_list
 from ..rules import register_rule
 from .base import DetectionContext, make_location
 from .common import add_algo, arg_value, call_args, const_strings, detect_literal_arg, first_arg, find_int
@@ -105,14 +106,31 @@ def detect_python(ctx: DetectionContext, src) -> None:
 
     # hashlib alias imports: from hashlib import md5; md5(...)
     if has_hashlib:
-        m_imp = re.search(r"from\s+hashlib\s+import\s+([^\n]+)", masked)
-        if m_imp:
-            names = [x.strip().split(" as ")[0].strip() for x in m_imp.group(1).split(",")]
-            for name in names:
-                if name in _HASHLIB_ALIASES:
-                    for call in re.finditer(rf"(?<![\w.]){re.escape(name)}\s*\(", masked):
-                        add_algo(ctx, src, call.start(), _HASHLIB_ALIASES[name], "py.python.hashlib",
-                                 functions=["digest"], symbol=f"{name}()")
+        _hash_imports: dict[str, str] = {}
+        _pbkdf2_imports: set[str] = set()
+        for m_imp in re.finditer(r"from\s+hashlib\s+import\s+([^\n]+)", masked):
+            for _part in m_imp.group(1).split(","):
+                _part = _part.strip()
+                if not _part:
+                    continue
+                if " as " in _part:
+                    _orig, _local = [x.strip() for x in _part.split(" as ", 1)]
+                else:
+                    _orig = _local = _part
+                if _orig in _HASHLIB_ALIASES:
+                    _hash_imports[_local] = _HASHLIB_ALIASES[_orig]
+                elif _orig == "pbkdf2_hmac":
+                    _pbkdf2_imports.add(_local)
+        for _local, _raw in _hash_imports.items():
+            for call in re.finditer(rf"(?<![\w.]){re.escape(_local)}\s*\(", masked):
+                add_algo(ctx, src, call.start(), _raw, "py.python.hashlib",
+                         functions=["digest"], symbol=f"{_local}()")
+        for _local in sorted(_pbkdf2_imports):
+            for call in re.finditer(rf"(?<![\w.]){re.escape(_local)}\s*\(", masked):
+                _args, _, _ = call_args(src, call.end() - 1)
+                _dig = arg_value(first_arg(_args, 0), consts) or "SHA-1"
+                add_algo(ctx, src, call.start(), "PBKDF2", "py.python.hashlib.kdf",
+                         digest=_dig, functions=["keyderive"], symbol=f"{_local}()")
         m_imp2 = re.search(r"import\s+hashlib\s+as\s+([A-Za-z_]\w*)", masked)
         if m_imp2:
             alias = m_imp2.group(1)
@@ -191,6 +209,63 @@ def detect_python(ctx: DetectionContext, src) -> None:
                 severity="medium" if add_ver in ("1.0", "1.1") else "info",
                 evidence_kind="protocol-config",
             )
+
+    # TLS cipher suite/lists in Python source (ssl.SSLContext.set_ciphers
+    # arguments and explicit cipher-list literals such as mitmproxy defaults).
+    # Reject prose/help strings that merely mention an algorithm name.
+    def _looks_like_cipher_literal(value: str) -> bool:
+        if not value or len(value) > 2048 or "\n" in value or "-----BEGIN" in value:
+            return False
+        if not re.search(r"(?:TLS_|SSL_|ECDHE|DHE|ECDH|AES\d|CHACHA20|RC4|3DES|DES_CBC|CAMELLIA|ARIA)", value):
+            return False
+        tokens = [t for t in re.split(r"[:,\s]+", value.strip()) if t]
+        if not tokens:
+            return False
+        suite_marker = False
+        for tok in tokens:
+            core = tok.lstrip("!-+@")
+            up = core.upper()
+            if not core:
+                continue
+            if up in ("HIGH", "MEDIUM", "LOW", "DEFAULT", "ALL", "COMPLEMENTOFDEFAULT",
+                      "COMPLEMENTOFALL", "STRENGTH") or up.startswith("SECLEVEL="):
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_.+\-/=]+", core):
+                return False
+            if re.fullmatch(r"(?:TLS|SSL)_[A-Z0-9_]+", up):
+                suite_marker = True
+                continue
+            if re.match(r"^(?:ECDHE|DHE|ECDH|SRP|PSK|AES|ARIA|CAMELLIA|CHACHA20|3DES|DES|RC4|RSA)", up) \
+                    and re.search(r"[-_+]", core) and re.search(r"\d", core):
+                suite_marker = True
+                continue
+            if re.fullmatch(r"(?:AES|ARIA|CAMELLIA)(?:128|192|256)", up):
+                continue
+            return False
+        return suite_marker
+
+    _seen_py_cipher: set[tuple[int, str]] = set()
+
+    def _add_py_cipher_literal(lit_start: int, value: str) -> None:
+        for suite in parse_openssl_cipher_list(value):
+            for part in suite.get("parts", []):
+                if not part or (lit_start, part) in _seen_py_cipher:
+                    continue
+                _seen_py_cipher.add((lit_start, part))
+                add_algo(ctx, src, lit_start, part, "py.python.ssl.protocol",
+                         functions=["keyderive"] if part in ("ECDH", "DH", "X25519") else None)
+
+    # Explicit set_ciphers("…") arguments are always cipher lists.
+    for m in re.finditer(r"\.\s*set_ciphers\s*\(", masked):
+        _args, _start, _end = call_args(src, m.end() - 1)
+        for lit in src.literals_between(_start, _end):
+            v = lit.value.strip()
+            if v and v.lower() != "none":
+                _add_py_cipher_literal(lit.start, v)
+    for lit in src.literals:
+        v = lit.value.strip()
+        if _looks_like_cipher_literal(v):
+            _add_py_cipher_literal(lit.start, v)
 
     # --- cryptography / pyca -----------------------------------------------
     if has_cryptography or "AESGCM" in masked or "Fernet" in masked:
@@ -358,18 +433,100 @@ def detect_python(ctx: DetectionContext, src) -> None:
                      functions=["tag", "verify"], properties={"pycbom:scheme": m.group(1)})
 
     # --- pycryptodome -------------------------------------------------------
-    # alias imports: from Crypto.Cipher import AES as PYAES; PYAES.new(...)
-    for im in re.finditer(r"from\s+(?:Crypto|Cryptodome)\s*\.\s*Cipher\s+import\s+([A-Za-z0-9_]+)(?:\s+as\s+([A-Za-z_][\w]*))?", masked):
-        orig, local = im.group(1), im.group(2) or im.group(1)
-        for cm in re.finditer(rf"\b{re.escape(local)}\s*\.\s*new\s*\(", masked):
-            args, _, _ = call_args(src, cm.end() - 1)
-            mm = re.search(r"\bMODE_([A-Z0-9_]+)\b", args)
-            mode = None
-            if mm:
-                mv = mm.group(1).lower()
-                mode = {"gcm": "gcm", "cbc": "cbc", "ecb": "ecb", "ctr": "ctr", "cfb": "cfb", "ofb": "ofb", "ccm": "ccm"}.get(mv)
-            raw = _PYCRYPTODOME_CIPHERS.get(orig, orig)
-            add_algo(ctx, src, cm.start(), raw, "py.python.pycryptodome", mode=mode, symbol=f"{local}.new")
+    _PYCRYPTODOME_HASH_MAP = {
+        "MD5": "MD5", "MD4": "MD4", "MD2": "MD2", "SHA1": "SHA-1", "SHA224": "SHA-224",
+        "SHA256": "SHA-256", "SHA384": "SHA-384", "SHA512": "SHA-512",
+        "SHA3_224": "SHA3-224", "SHA3_256": "SHA3-256", "SHA3_384": "SHA3-384",
+        "SHA3_512": "SHA3-512", "SHAKE128": "SHAKE128", "SHAKE256": "SHAKE256",
+        "BLAKE2b": "BLAKE2b-256", "BLAKE2s": "BLAKE2s-256", "RIPEMD160": "RIPEMD-160",
+    }
+
+    def _pycrypto_digest(args: str) -> str | None:
+        dm = re.search(r"\b(MD5|MD4|MD2|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3_256|SHA3_512)\b", args)
+        if dm:
+            return _PYCRYPTODOME_HASH_MAP.get(dm.group(1))
+        dm = re.search(r"\bhashlib\s*\.\s*(md5|sha1|sha224|sha256|sha384|sha512)\b", args)
+        if dm:
+            return _HASHLIB_ALIASES.get(dm.group(1))
+        return None
+
+    # alias imports: from Crypto.Cipher import AES, DES as D; AES.new(...)
+    for im in re.finditer(r"from\s+(?:Crypto|Cryptodome)\s*\.\s*Cipher\s+import\s+([^\n]+)", masked):
+        for _part in im.group(1).split(","):
+            _part = _part.strip()
+            if not _part or _part.startswith("("):
+                continue
+            if " as " in _part:
+                orig, local = [x.strip() for x in _part.split(" as ", 1)]
+            else:
+                orig = local = _part
+            if orig not in _PYCRYPTODOME_CIPHERS:
+                continue
+            for cm in re.finditer(rf"(?<![\w.])(?:{re.escape(local)})\s*\.\s*new\s*\(", masked):
+                args, _, _ = call_args(src, cm.end() - 1)
+                mm = re.search(r"\bMODE_([A-Z0-9_]+)\b", args)
+                mode = None
+                if mm:
+                    mv = mm.group(1).lower()
+                    mode = {"gcm": "gcm", "cbc": "cbc", "ecb": "ecb", "ctr": "ctr", "cfb": "cfb", "ofb": "ofb", "ccm": "ccm"}.get(mv)
+                raw = _PYCRYPTODOME_CIPHERS.get(orig, orig)
+                add_algo(ctx, src, cm.start(), raw, "py.python.pycryptodome", mode=mode, symbol=f"{local}.new")
+    # direct Hash / KDF imports: from Cryptodome.Hash import HMAC, SHA1; HMAC.new(...)
+    _cryptodome_hash_aliases: dict[str, str] = {}
+    _cryptodome_hmac_aliases: set[str] = set()
+    _cryptodome_cmac_aliases: set[str] = set()
+    for im in re.finditer(r"from\s+(?:Crypto|Cryptodome)\s*\.\s*Hash\s+import\s+([^\n]+)", masked):
+        for _part in im.group(1).split(","):
+            _part = _part.strip()
+            if not _part:
+                continue
+            if " as " in _part:
+                orig, local = [x.strip() for x in _part.split(" as ", 1)]
+            else:
+                orig = local = _part
+            if orig in _PYCRYPTODOME_HASH_MAP:
+                _cryptodome_hash_aliases[local] = _PYCRYPTODOME_HASH_MAP[orig]
+            elif orig == "HMAC":
+                _cryptodome_hmac_aliases.add(local)
+            elif orig == "CMAC":
+                _cryptodome_cmac_aliases.add(local)
+    for _local, _raw in _cryptodome_hash_aliases.items():
+        for cm in re.finditer(rf"(?<![\w.]){re.escape(_local)}\s*\.\s*new\s*\(", masked):
+            add_algo(ctx, src, cm.start(), _raw, "py.python.pycryptodome", functions=["digest"],
+                     symbol=f"{_local}.new")
+    for _local in sorted(_cryptodome_hmac_aliases):
+        for cm in re.finditer(rf"(?<![\w.]){re.escape(_local)}\s*\.\s*new\s*\(", masked):
+            _args, _, _ = call_args(src, cm.end() - 1)
+            _dig = _pycrypto_digest(_args)
+            add_algo(ctx, src, cm.start(), f"HMAC-{_dig}" if _dig else "HMAC",
+                     "py.python.hmac", digest=_dig, functions=["tag"], symbol=f"{_local}.new")
+    for _local in sorted(_cryptodome_cmac_aliases):
+        for cm in re.finditer(rf"(?<![\w.]){re.escape(_local)}\s*\.\s*new\s*\(", masked):
+            add_algo(ctx, src, cm.start(), "CMAC", "py.python.pycryptodome", functions=["tag"],
+                     symbol=f"{_local}.new")
+    _cryptodome_kdf_aliases: dict[str, str] = {}
+    for im in re.finditer(r"from\s+(?:Crypto|Cryptodome)\s*\.\s*Protocol\s*\.\s*KDF\s+import\s+([^\n]+)", masked):
+        for _part in im.group(1).split(","):
+            _part = _part.strip()
+            if not _part:
+                continue
+            if " as " in _part:
+                orig, local = [x.strip() for x in _part.split(" as ", 1)]
+            else:
+                orig = local = _part
+            if orig in ("PBKDF2", "HKDF", "scrypt"):
+                _cryptodome_kdf_aliases[local] = orig
+    for _local, _orig in _cryptodome_kdf_aliases.items():
+        for cm in re.finditer(rf"(?<![\w.]){re.escape(_local)}\s*\(", masked):
+            _args, _, _ = call_args(src, cm.end() - 1)
+            _dig = _pycrypto_digest(_args)
+            if _orig == "PBKDF2" and not _dig:
+                _dig = "SHA-1"
+            add_algo(ctx, src, cm.start(), _orig, "py.python.pycryptodome",
+                     digest=_dig, functions=["keyderive"], symbol=f"{_local}()")
+    # Custom AES-CMAC helpers (e.g. impacket.crypto.AES_CMAC)
+    for m in re.finditer(r"\b(?:[A-Za-z_][\w]*\s*\.\s*)?(?:AES_CMAC(?:_PRF_128)?|CMAC_PRF_128)\s*\(", masked):
+        add_algo(ctx, src, m.start(), "CMAC", "py.python.pycryptodome", functions=["tag"])
     if "Crypto" in masked or "Cryptodome" in masked:
         for m in re.finditer(r"\b(?:Crypto|Cryptodome)\s*\.\s*Cipher\s*\.\s*([A-Za-z0-9_]+)\s*\.\s*new\s*\(", masked):
             cls = m.group(1)
@@ -413,6 +570,12 @@ def detect_python(ctx: DetectionContext, src) -> None:
             kind = m.group(1)
             raw = {"pkcs1_15": "RSASSA-PKCS1-v1_5", "pss": "RSASSA-PSS", "DSS": "DSA", "eddsa": "Ed25519"}[kind]
             add_algo(ctx, src, m.start(), raw, "py.python.pycryptodome", functions=["sign", "verify"])
+
+    # Custom/backport Diffie-Hellman classes (e.g. PKINIT MODP/EllipticCurveDiffieHellman)
+    for m in re.finditer(r"\b(?:class\s+DiffieHellman\b|DiffieHellman\s*\()", masked):
+        add_algo(ctx, src, m.start(), "DH", "py.python.cryptography", functions=["keyderive"])
+    for m in re.finditer(r"\bEllipticCurveDiffieHellman\b", masked):
+        add_algo(ctx, src, m.start(), "ECDH", "py.python.cryptography", functions=["keyderive"])
 
     # --- nacl ----------------------------------------------------------------
     for m in re.finditer(r"\bnacl\s*\.\s*(secret|public|signing|hash|bindings|utils)\s*\.\s*([A-Za-z_]\w*)", masked):
