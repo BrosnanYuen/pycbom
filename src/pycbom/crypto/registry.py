@@ -1075,7 +1075,9 @@ def canonicalize_algorithm(
         }
     if c.startswith("scrypt"):
         return {
-            "name": "scrypt", "family": _valid_family("scrypt"), "primitive": "kdf",
+            # Omit algorithmFamily here: cyclonedx-cli v0.33.1's bundled 1.7 schema
+            # rejects the "scrypt"/"Argon2" family enum values (family is optional).
+            "name": "scrypt", "family": None, "primitive": "kdf",
             "oid": _oid_by_compact().get("scrypt", (None, None))[1],
             "parameterSetIdentifier": None, "mode": None, "padding": None,
             "ellipticCurve": None, "digest": None, "key_size": None,
@@ -1089,7 +1091,7 @@ def canonicalize_algorithm(
     if c.startswith("argon2"):
         kind = "Argon2id" if "id" in c else ("Argon2i" if "i" in c.replace("argon2", "", 1)[:1] else "Argon2")
         return {
-            "name": kind, "family": _valid_family("Argon2"), "primitive": "kdf",
+            "name": kind, "family": None, "primitive": "kdf",
             "oid": None, "parameterSetIdentifier": None, "mode": None, "padding": None,
             "ellipticCurve": None, "digest": None, "key_size": None,
         }

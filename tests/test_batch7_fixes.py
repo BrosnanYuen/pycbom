@@ -300,3 +300,11 @@ def test_c_header_guard_does_not_emit_algorithm():
     assert "SHA-1" in names(res2)
     chk = [f for f in res2.findings if f.rule_id == "py.c.algorithm"]
     assert chk and "sha1_init" in (chk[0].location.context or "")
+
+
+def test_argon2_scrypt_family_omitted_for_cyclonedx_cli_schema_compat():
+    from pycbom.crypto import registry
+    assert registry.canonicalize_algorithm("scrypt")["family"] is None
+    assert registry.canonicalize_algorithm("Argon2")["family"] is None
+    assert registry.canonicalize_algorithm("Argon2id")["family"] is None
+    assert registry.canonicalize_algorithm("bcrypt")["family"] == "bcrypt"

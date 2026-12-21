@@ -1208,6 +1208,29 @@ After extending DER container discovery, pycbom recovers certificates from
   `pycbom:origin=library-provides`; these are dependency capabilities rather
   than call-site detections.
 
-Final verification: **109 tests** pass; parity manifest OK (143 capabilities mapped
+Final verification: **110 tests** pass; parity manifest OK (143 capabilities mapped
 to 189 rules); all 11 CBOMs schema+invariant valid; wheel built
-(323,312 bytes).
+(322,032 bytes).
+
+## CycloneDX CLI validation (2026-12-17)
+
+Installed official `cyclonedx-cli` not part of the repository (v0.33.1,
+`cyclonedx-linux-x64` from the CycloneDX/cyclonedx-cli release page) and ran:
+
+```bash
+cyclonedx-cli validate --input-file result/curl-cbom.json \
+  --input-format json --input-version v1_7 --fail-on-errors
+# Validating JSON BOM...
+# BOM validated successfully.
+```
+
+Also generated a fresh curl CBOM with the current pycbom CLI (`--validate`) and
+validated it plus all 11 batch-7 CBOMs: **13/13 validated successfully** with
+`cyclonedx-cli v0.33.1 --input-version v1_7 --fail-on-errors`.
+
+One compatibility issue surfaced: cyclonedx-cli v0.33.1's bundled 1.7
+cryptography-defs schema rejects optional `algorithmFamily` values `Argon2`
+and `scrypt`. pycbom now omits `algorithmFamily` for those KDFs (keeping the
+canonical algorithm name and `primitive=kdf`), and all CBOMs validate under
+both `cyclonedx-cli` and pycbom's own schema + invariant checks. Regression
+test added; suite is now **110 tests**.
