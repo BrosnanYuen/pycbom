@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Iterable, Iterator
@@ -26,7 +27,7 @@ from .engine.discovery import (
     discover_files,
     read_text_file,
 )
-from .engine.lang import make_source
+from .engine.lang import detect_language, make_source
 from .errors import ConfigError, ScanError
 from .models import (
     Dependency,
@@ -74,6 +75,26 @@ def _is_pem_text(data: bytes, ext: str | None) -> bool:
             return False
         return True
     return False
+
+
+def _r_markdown_code(text: str) -> str:
+    """Keep only R code chunks in R Markdown/Quarto while preserving offsets."""
+    out: list[str] = []
+    in_chunk = False
+    for line in text.splitlines(keepends=True):
+        if not in_chunk and re.match(r"^\s*`{3,}\s*\{\s*r\b", line):
+            in_chunk = True
+            out.append("".join("\n" if ch == "\n" else ("\r" if ch == "\r" else " ") for ch in line))
+            continue
+        if in_chunk and re.match(r"^\s*`{3,}\s*$", line):
+            in_chunk = False
+            out.append("".join("\n" if ch == "\n" else ("\r" if ch == "\r" else " ") for ch in line))
+            continue
+        if in_chunk:
+            out.append(line)
+        else:
+            out.append("".join("\n" if ch == "\n" else ("\r" if ch == "\r" else " ") for ch in line))
+    return "".join(out)
 
 
 def _extract_language(files: list[DiscoveredFile]) -> list[str]:
@@ -260,6 +281,8 @@ class Scanner:
 
         if df.kind == "source":
             text = read_text_file(df.abs_path, cfg.max_file_bytes)
+            if (df.language or "").lower() == "r" and ext in (".rmd", ".qmd"):
+                text = _r_markdown_code(text)
             stats.files_scanned += 1
             stats.bytes_scanned += len(data)
             stats.lines_scanned += text.count("\n") + 1
@@ -299,15 +322,30 @@ class Scanner:
             return
 
         if df.kind == "manifest":
-            if not cfg.include_dependencies:
+            text = read_text_file(df.abs_path, cfg.max_file_bytes)
+            _mname = Path(rel).name.lower()
+            _mlang = detect_language(rel) if (_mname.endswith((".gradle", ".gradle.kts")) or _mname in ("build.gradle", "build.gradle.kts")) else None
+            if _mlang not in ("groovy", "kotlin"):
+                _mlang = None
+            if not cfg.include_dependencies and _mlang is None:
                 stats.files_skipped += 1
                 return
-            text = read_text_file(df.abs_path, cfg.max_file_bytes)
             stats.files_scanned += 1
             stats.bytes_scanned += len(data)
             stats.lines_scanned += text.count("\n") + 1
-            languages.add("manifest")
-            manifests_det.detect_manifest(ctx, rel, text)
+            if _mlang:
+                # Gradle build scripts are both dependency manifests and Groovy/Kotlin DSL source.
+                languages.add(_mlang)
+                src = make_source(rel, text, _mlang)
+                source_det.detect_source(ctx, src)
+                for det in self._custom_detectors:
+                    try:
+                        det(ctx, src)
+                    except Exception:
+                        pass
+            if cfg.include_dependencies:
+                languages.add("manifest")
+                manifests_det.detect_manifest(ctx, rel, text)
             if cfg.include_secrets:
                 secrets_det.detect_secrets(ctx, rel, text, scope=df.scope)
             return

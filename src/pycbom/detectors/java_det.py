@@ -175,6 +175,83 @@ def detect_java(ctx: DetectionContext, src) -> None:
             add_algo(ctx, src, m.start(), alg, "py.java.class.algorithm",
                      symbol=f"KeyFactory.getInstance({alg!r})")
 
+    # --- SecretKeySpec / Android KeyProperties / Auth0 Algorithm / BCrypt ---
+    for m in re.finditer(r"\bSecretKeySpec\s*\(", masked):
+        _args, _start, _end = call_args(src, m.end() - 1)
+        _parts = split_top_level(_args)
+        if len(_parts) >= 2:
+            _val = arg_value(_parts[1], consts)
+            if _val:
+                _meta = registry.canonicalize_algorithm(_val)
+                if _meta.get("name") and _meta.get("name") != "unknown":
+                    _fn = ["tag"] if _meta.get("primitive") == "mac" else ["encrypt", "decrypt"]
+                    add_algo(ctx, src, m.start(), None, "py.java.jca.cipher", meta=_meta,
+                             functions=_fn, symbol=f"SecretKeySpec({_val!r})")
+    _ANDROID_KEY_ALG = {
+        "AES": "AES", "RSA": "RSA", "EC": "ECDSA", "DSA": "DSA", "3DES": "3DES",
+        "TRIPLEDES": "3DES", "HMAC_MD5": "HMAC-MD5", "HMAC_SHA1": "HMAC-SHA-1",
+        "HMAC_SHA224": "HMAC-SHA-224", "HMAC_SHA256": "HMAC-SHA-256",
+        "HMAC_SHA384": "HMAC-SHA-384", "HMAC_SHA512": "HMAC-SHA-512",
+    }
+    for m in re.finditer(r"\bKeyProperties\s*\.\s*KEY_ALGORITHM_([A-Z0-9_]+)\b", masked):
+        raw = _ANDROID_KEY_ALG.get(m.group(1))
+        if raw:
+            add_algo(ctx, src, m.start(), raw, "py.java.class.algorithm",
+                     functions=["keygen"], symbol=f"KeyProperties.KEY_ALGORITHM_{m.group(1)}")
+    for m in re.finditer(r"\b(?:DigestAlgorithm|HashAlgorithm)\s*\.\s*(MD5|SHA_?1|SHA_?224|SHA_?256|SHA_?384|SHA_?512)\b", masked):
+        tok = m.group(1).replace("_", "")
+        dig = {"MD5": "MD5", "SHA1": "SHA-1", "SHA224": "SHA-224", "SHA256": "SHA-256",
+               "SHA384": "SHA-384", "SHA512": "SHA-512"}.get(tok)
+        if dig:
+            add_algo(ctx, src, m.start(), dig, "py.java.class.algorithm", functions=["digest"])
+    for m in re.finditer(r"\bSignatureAlgorithm\s*\.\s*(RSA|ECDSA|Ed25519|Ed448|DSA)\b", masked):
+        add_algo(ctx, src, m.start(), m.group(1), "py.java.class.algorithm", functions=["sign", "verify"])
+    for m in re.finditer(r"\bTlsVersion\s*\.\s*(TLS_1_[0-3])\b", masked):
+        ver = m.group(1)[-3:].replace("_", ".")
+        weak = ver in ("1.0", "1.1")
+        ctx.add_protocol(
+            "tls", version=ver, location=make_location(src, m.start(), symbol=f"TlsVersion.{m.group(1)}"),
+            rule_id="py.java.tls.weak" if weak else "py.java.jca.sslcontext",
+            message=f"TLS version {ver} referenced", severity="medium" if weak else "info",
+            evidence_kind="protocol-config",
+        )
+    for m in re.finditer(r"\bCipherSuite\s*\.\s*(TLS_[A-Z0-9_]+)\b", masked):
+        suite = parse_tls_cipher_suite(m.group(1))
+        for part in suite.get("parts", []):
+            add_algo(ctx, src, m.start(), part, "py.java.class.algorithm",
+                     functions=["keyderive"] if part in ("ECDH", "DH", "X25519") else None)
+        if suite.get("weak"):
+            ctx.add_finding(
+                rule_id="py.java.tls.weak", title="Weak TLS cipher suite",
+                message=f"TLS cipher suite {m.group(1)} uses weak cryptography",
+                category="Protocol", severity="medium", confidence="high",
+                evidence_kind="call", location=make_location(src, m.start(), symbol=m.group(1)),
+            )
+    for m in re.finditer(r"\bAlgorithm\s*\.\s*(HMAC256|HMAC384|HMAC512|RSA256|RSA384|RSA512|ECDSA256|ECDSA384|ECDSA512|ECDSA521|RSA|ECDSA|HMAC|EdDSA|ed25519)\b", masked):
+        tok = m.group(1)
+        table = {
+            "HMAC256": "HMAC-SHA-256", "HMAC384": "HMAC-SHA-384", "HMAC512": "HMAC-SHA-512",
+            "RSA256": "RSASSA-PKCS1-v1_5-SHA-256", "RSA384": "RSASSA-PKCS1-v1_5-SHA-384",
+            "RSA512": "RSASSA-PKCS1-v1_5-SHA-512",
+            "ECDSA256": "ECDSA-SHA-256", "ECDSA384": "ECDSA-SHA-384",
+            "ECDSA512": "ECDSA-SHA-512", "ECDSA521": "ECDSA-SHA-512",
+            "RSA": "RSA", "ECDSA": "ECDSA", "HMAC": "HMAC", "EdDSA": "Ed25519", "ed25519": "Ed25519",
+        }
+        raw = table.get(tok)
+        if raw:
+            add_algo(ctx, src, m.start(), raw, "py.java.jwt", functions=["sign", "verify"],
+                     symbol=f"Algorithm.{tok}")
+    for m in re.finditer(r"\b(?:org\.springframework\.security\.crypto\.password\.)?MessageDigestPasswordEncoder\s*\(", masked):
+        _args, _, _ = call_args(src, m.end() - 1)
+        _val = arg_value(first_arg(_args), consts) or detect_literal_arg(src, m.end() - 1, consts)
+        _dig = registry._canonical_digest_from_name(_val or "")
+        if _dig:
+            add_algo(ctx, src, m.start(), _dig, "py.java.passwordencoder", functions=["digest"])
+    for m in re.finditer(r"\bBCrypt\s*\.\s*(?:hashpw|gensalt|checkpw|hash)\s*\(", masked):
+        add_algo(ctx, src, m.start(), "bcrypt", "py.java.passwordencoder", functions=["keyderive"])
+    for m in re.finditer(r"\bStandardPasswordEncoder\b", masked):
+        add_algo(ctx, src, m.start(), "SHA-256", "py.java.passwordencoder", functions=["digest"])
+
     # --- TLS protocol/cipher configuration -----------------------------------
     for m in re.finditer(r"\bsetEnabledProtocols\s*\(", masked):
         args, start, end = call_args(src, m.end() - 1)
@@ -234,6 +311,11 @@ def detect_java(ctx: DetectionContext, src) -> None:
 
     # --- weak RNG ------------------------------------------------------------
     for m in re.finditer(r"\bnew\s+(?:java\.util\.)?Random\s*\(|\bMath\s*\.\s*random\s*\(|\bjava\.util\.Random\b", masked):
+        _ls = masked.rfind("\n", 0, m.start()) + 1
+        _le = masked.find("\n", m.start())
+        _line = masked[_ls:_le if _le != -1 else len(masked)]
+        if re.match(r"\s*(?:import|package)\s", _line):
+            continue
         ctx.add_finding(
             rule_id="py.java.weak.random", message="Non-cryptographic Java randomness (java.util.Random / Math.random)",
             category="Random Number Generation", severity="low", confidence="medium",
@@ -348,7 +430,12 @@ def detect_java(ctx: DetectionContext, src) -> None:
         add_algo(ctx, src, m.start(), m.group(1), "py.java.digestutils", functions=["digest"])
 
     # --- Spring Security password encoders -----------------------------------
-    for m in re.finditer(r"\bnew\s+(BCryptPasswordEncoder|Pbkdf2PasswordEncoder|SCryptPasswordEncoder|Argon2PasswordEncoder)\s*\(", masked):
+    for m in re.finditer(r"\b(BCryptPasswordEncoder|Pbkdf2PasswordEncoder|SCryptPasswordEncoder|Argon2PasswordEncoder)\b", masked):
+        _ls = masked.rfind("\n", 0, m.start()) + 1
+        _le = masked.find("\n", m.start())
+        _line = masked[_ls:_le if _le != -1 else len(masked)]
+        if re.match(r"\s*(?:import|package)\s", _line):
+            continue
         raw = {
             "BCryptPasswordEncoder": "bcrypt", "Pbkdf2PasswordEncoder": "PBKDF2",
             "SCryptPasswordEncoder": "scrypt", "Argon2PasswordEncoder": "Argon2id",
@@ -372,6 +459,8 @@ def detect_java(ctx: DetectionContext, src) -> None:
     for m in re.finditer(r"\b(?:class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", masked):
         cname = m.group(1)
         low = cname.lower()
+        if re.search(r"(?:Test|Tests|Spec|Specification|IT|Kt)$", cname):
+            continue
         if not any(tag in low for tag in ("hash", "cipher", "digest", "mac", "encrypt", "decrypt", "crypto", "algo", "provider")) and low not in (
             "aes", "des", "desede", "blowfish", "aria", "camellia", "idea", "seed", "rc2", "rc4",
             "twofish", "cast5", "sm4", "chacha20", "serpent", "xtea", "tea", "skipjack", "noekeon",

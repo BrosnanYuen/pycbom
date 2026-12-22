@@ -301,6 +301,37 @@ def const_strings(src: SourceText) -> dict[str, str]:
             out.setdefault(m.group(1), m.group(2))
         for m in re.finditer(r"\b(?:final\s+)?int\s+([A-Za-z_]\w*)\s*=\s*(\d+)\s*;", text):
             out.setdefault(m.group(1), m.group(2))
+    elif lang == "kotlin":
+        # const/val/var constants (top-level, object, companion object)
+        for m in re.finditer(r"\b(?:const\s+)?(?:val|var)\s+([A-Za-z_]\w*)\s*(?::\s*[^=\n]+)?=\s*\"([^\"\n]*)\"", text):
+            out.setdefault(m.group(1), m.group(2))
+        # constructor/function default parameters: algorithm: String = "HmacSHA256"
+        for m in re.finditer(r"\b([A-Za-z_]\w*)\s*:\s*String\s*=\s*\"([^\"\n]*)\"", text):
+            out.setdefault(m.group(1), m.group(2))
+        # Android Keystore algorithm/transformation constants
+        out.update({
+            "KeyProperties.KEY_ALGORITHM_AES": "AES",
+            "KeyProperties.KEY_ALGORITHM_RSA": "RSA",
+            "KeyProperties.KEY_ALGORITHM_EC": "EC",
+            "KeyProperties.KEY_ALGORITHM_DSA": "DSA",
+            "KeyProperties.KEY_ALGORITHM_HMAC_SHA1": "HmacSHA1",
+            "KeyProperties.KEY_ALGORITHM_HMAC_SHA224": "HmacSHA224",
+            "KeyProperties.KEY_ALGORITHM_HMAC_SHA256": "HmacSHA256",
+            "KeyProperties.KEY_ALGORITHM_HMAC_SHA384": "HmacSHA384",
+            "KeyProperties.KEY_ALGORITHM_HMAC_SHA512": "HmacSHA512",
+            "KeyProperties.KEY_BLOCK_MODE_GCM": "GCM",
+            "KeyProperties.KEY_BLOCK_MODE_CBC": "CBC",
+            "KeyProperties.KEY_BLOCK_MODE_CTR": "CTR",
+            "KeyProperties.KEY_BLOCK_MODE_ECB": "ECB",
+            "KeyProperties.KEY_PADDING_PKCS7": "PKCS7Padding",
+            "KeyProperties.KEY_PADDING_NONE": "NoPadding",
+        })
+    elif lang == "groovy":
+        # Groovy/Grails field and script constants
+        for m in re.finditer(r"\b(?:(?:public|private|protected|static|final)\s+)*(?:String|def)\s+([A-Za-z_]\w*)\s*=\s*(['\"])([^'\"\n]*)\2", text):
+            out.setdefault(m.group(1), m.group(3))
+        for m in re.finditer(r"\b([A-Z][A-Z0-9_]{2,})\s*=\s*(['\"])([^'\"\n]*)\2", text):
+            out.setdefault(m.group(1), m.group(3))
     elif lang == "csharp":
         for m in re.finditer(r"\b(?:const|static readonly)\s+(?:string|int)\s+([A-Za-z_]\w*)\s*=\s*(['\"])([^'\"]*)\2", text):
             out.setdefault(m.group(1), m.group(3))
@@ -321,6 +352,23 @@ def const_strings(src: SourceText) -> dict[str, str]:
             out.setdefault("$" + m.group(1), m.group(3))
         for m in re.finditer(r"\bconst\s+([A-Za-z_]\w*)\s*=\s*(['\"])([^'\"]*)\2", text):
             out.setdefault(m.group(1), m.group(3))
+    elif lang == "r":
+        for m in re.finditer(r"(?m)^\s*([A-Za-z._][\w.]*)\s*(?:<-|=)\s*(['\"])([^'\"\n]*)\2", text):
+            out.setdefault(m.group(1), m.group(3))
+    if lang in ("groovy", "kotlin") and out:
+        # Resolve simple local aliases: String algorithm = HMAC_SHA256 / val x = ALGO
+        for _ in range(3):
+            changed = False
+            for m in re.finditer(
+                r"\b(?:String|def|val|var)?\s*([A-Za-z_]\w*)\s*(?::\s*String)?\s*=\s*([A-Za-z_]\w*)(?=\s*(?:[;\n,)]|$))",
+                text,
+            ):
+                dst, src = m.group(1), m.group(2)
+                if dst not in out and src in out:
+                    out[dst] = out[src]
+                    changed = True
+            if not changed:
+                break
     return out
 
 
@@ -335,6 +383,15 @@ def arg_value(arg: str, consts: dict[str, str]) -> str | None:
     # whole-argument literal (string / template without substitution)
     lit = unquote(a)
     if lit is not None:
+        # Resolve simple Kotlin/Groovy/JS string templates (e.g. "$ALGO/CBC/PKCS5Padding").
+        if "$" in lit and consts:
+            def _tmpl(m):
+                key = m.group(1) or m.group(2)
+                val = consts.get(key)
+                return val if val is not None else m.group(0)
+            expanded = re.sub(r"\$\{([A-Za-z_$][\w.]*)\}|\$([A-Za-z_][\w.]*)", _tmpl, lit)
+            if "$" not in expanded:
+                return expanded
         return lit
     # identifier or dotted member (object constant) lookup
     m = re.match(r"^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)$", a)

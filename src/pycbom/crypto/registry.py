@@ -493,7 +493,8 @@ _DIGEST_SIZES = {
     "SHA-512/224": 224, "SHA-512/256": 256,
     "SHA3-224": 224, "SHA3-256": 256, "SHA3-384": 384, "SHA3-512": 512,
     "SHAKE128": 128, "SHAKE256": 256,
-    "BLAKE2b-256": 256, "BLAKE2s-256": 256, "BLAKE3": 256, "RIPEMD-160": 160,
+    "BLAKE2b-256": 256, "BLAKE2b-384": 384, "BLAKE2b-512": 512,
+    "BLAKE2s-256": 256, "BLAKE3": 256, "RIPEMD-160": 160,
     "SM3": 256, "Whirlpool": 512, "SHAKE128-256": 128,
 }
 
@@ -636,6 +637,7 @@ def _canonical_digest_from_name(text: str) -> str | None:
         ("sha3224", "SHA3-224"), ("sha3512224", "SHA-512/224"), ("sha3512256", "SHA-512/256"),
         ("sha512256", "SHA-512/256"), ("sha512224", "SHA-512/224"),
         ("shake128", "SHAKE128"), ("shake256", "SHAKE256"),
+        ("blake2b512", "BLAKE2b-512"), ("blake2b384", "BLAKE2b-384"),
         ("blake2b", "BLAKE2b-256"), ("blake2s", "BLAKE2s-256"), ("blake3", "BLAKE3"),
         ("sha512", "SHA-512"), ("sha384", "SHA-384"), ("sha256", "SHA-256"),
         ("sha224", "SHA-224"), ("sha1", "SHA-1"), ("md5", "MD5"), ("md4", "MD4"), ("md2", "MD2"),

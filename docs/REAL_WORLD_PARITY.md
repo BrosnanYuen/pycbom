@@ -1234,3 +1234,230 @@ and `scrypt`. pycbom now omits `algorithmFamily` for those KDFs (keeping the
 canonical algorithm name and `primitive=kdf`), and all CBOMs validate under
 both `cyclonedx-cli` and pycbom's own schema + invariant checks. Regression
 test added; suite is now **110 tests**.
+
+---
+
+# Kotlin and Groovy language support and repository tests
+
+Date: 2026-12-20. Added first-class Kotlin and Groovy detection and tested
+pycbom on ten open-source repositories (five Kotlin, five Groovy), scanning
+all files with the parity configuration and validating every emitted CBOM
+with `cyclonedx-cli v0.33.1 --input-version v1_7 --fail-on-errors`.
+
+## Kotlin support
+
+Kotlin files (`.kt`, `.kts`, and Gradle Kotlin DSL scripts) are detected as
+`kotlin` and routed through the JVM/JCA detector plus Kotlin/Android-specific
+handling:
+
+- Kotlin `const val`/`val`/`var` constants and constructor/function default
+  `String` parameters are resolved (e.g. `algorithm: String = "HmacSHA256"`),
+  and simple `$var` / `${var}` templates are expanded
+  (`"$encryptAlgorithm/CBC/PKCS5PADDING"` → `AES-CBC`).
+- `SecretKeySpec`, `KeyProperties.KEY_ALGORITHM_*` (AES/RSA/EC/HMAC),
+  `DigestAlgorithm`/`HashAlgorithm`/`SignatureAlgorithm` constants,
+  Auth0 `Algorithm.HMAC256`/`RSA256`/`ECDSA256` JWT algorithms,
+  `TlsVersion.TLS_1_x`, `CipherSuite.TLS_*` constants,
+  `MessageDigestPasswordEncoder`, `BCrypt` static helpers, and Spring
+  Security password encoders are detected.
+- `kotlin.random.Random` usage is reported as `py.kotlin.weak.random`;
+  Android/Tink API classes (`AesGcmJce`, `AesCtrHmacAeadKey`,
+  `EncryptedSharedPreferences`, `MasterKey`, etc.) are inventoried under
+  `py.kotlin.android.keystore`.
+- Kotlin raw triple-quoted strings and comments are masked by the lexer.
+
+### Kotlin repositories tested
+
+| Repository | Files | Components | Findings | Algorithms | Valid |
+|---|---:|---:|---:|---:|---|
+| ktorio/ktor | 2,796 | 42 | 463 | 32 | yes |
+| square/okhttp | 715 | 156 | 906 | 34 | yes |
+| detekt/detekt | 1,279 | 1 | 2 | 1 | yes |
+| cryptomator/android | 971 | 23 | 96 | 15 | yes |
+| android/nowinandroid | 374 | 0 | 0 | 0 | yes |
+| **Kotlin total** | **6,135** | **222** | **1,467** | — | **all valid** |
+
+Representative Kotlin detections: Ktor (`AES-CBC`/`AES-GCM`/`AES-128-CBC`/
+`AES-256-GCM`, `HMAC-SHA-256`, `ECDH`/`ECDSA`, `RSA`, `Ed25519`, `MD5`,
+`SHA-1/256/384/512`, `PRNG`, `3DES`, `DES`, `RC4`), OkHttp
+(`ChaCha20-Poly1305`, `AES-128-CCM`/`GCM`, `ECDSA-SHA-256/384`, `ML-KEM-768`,
+`ML-DSA-65` from BouncyCastle manifest, `PRNG`, `RSA` sizes, certificate/key
+assets), Cryptomator (`AES`, `HMAC-SHA-256/384/512`, JWT Auth0 algorithms,
+`ECDSA-SHA-512`).
+
+## Groovy support
+
+Groovy files (`.groovy`, `.gvy`, `.gy`, `.gsh`, `.gradle`, and `Jenkinsfile`)
+are detected as `groovy` and use the JVM/JCA detector plus Groovy/Grails
+handling:
+
+- Groovy `String.encodeAsMD5()/SHA1()/SHA256()/SHA384()/SHA512()` (and
+  `*Bytes`) codecs are reported under `py.groovy.codec`.
+- Groovy `static final String`, `def`/`String` constants and simple local
+  aliases (`String algorithm = HMAC_SHA256`) resolve before `Mac.getInstance`,
+  `MessageDigest.getInstance`, `Cipher.getInstance`, and `SecretKeySpec`
+  detection.
+- Gradle scripts are both dependency manifests and Groovy/Kotlin source:
+  `build.gradle`, `build.gradle.kts`, `.gradle` files, map-notation
+  dependencies, version variables (`${bouncycastleVersion}` resolved or
+  normalized to a valid purl), and `libs.versions.toml` catalogs are parsed
+  for crypto Maven libraries (BouncyCastle, Nimbus, JJWT, Auth0 java-jwt,
+  Tink, Conscrypt, Spring Security Crypto, Jetpack Security, jose4j).
+- Groovy Slack/triple-quoted strings and `//`/`/* */` comments are masked;
+  Spring `BCrypt`, `Argon2PasswordEncoder`, `SCryptPasswordEncoder`,
+  `Pbkdf2PasswordEncoder` static/constructor references and
+  `MessageDigestPasswordEncoder` are detected.
+
+### Groovy repositories tested
+
+| Repository | Files | Components | Findings | Algorithms | Valid |
+|---|---:|---:|---:|---:|---|
+| apache/groovy | 6,315 | 413 | 456 | 11 | yes |
+| grails/grails-core | 11,745 | 36 | 231 | 17 | yes |
+| nextflow-io/nextflow | 2,082 | 31 | 117 | 14 | yes |
+| rundeck/rundeck | 4,105 | 28 | 197 | 17 | yes |
+| spockframework/spock | 1,340 | 3 | 8 | 1 | yes |
+| **Groovy total** | **25,587** | **511** | **1,009** | — | **all valid** |
+
+Representative Groovy detections: Grails (`Argon2id`, `scrypt`, `PBKDF2`,
+`bcrypt`, `HMAC-SHA-256`, `RSAES-OAEP`, `RSASSA-PKCS1-v1_5-SHA-256`, MD5/SHA
+codecs, `BCrypt`, Spring password encoders), Nextflow (`HMAC-SHA-256`,
+`AES-256-GCM`, `ECDSA`/`Ed25519`, BouncyCastle manifest, OpenSSL/PEM fixtures),
+Rundeck (`AES`/`AES-GCM`, `PBKDF2`, `HMAC-SHA-256`, `bcrypt`, BouncyCastle
+manifest, `MessageDigest`, `SecureRandom`), Apache Groovy (PGP verification
+keyring with 400 public keys, MD5/SHA-1 `MessageDigest`, weak random).
+
+### Combined language test result
+
+- **10 repositories**, **31,722 files**, **733 components**, **2,476 findings**
+- **10/10 CBOMs valid** with pycbom schema+invariants and **10/10 valid** with
+  `cyclonedx-cli v0.33.1`; zero error diagnostics, no unreadable certificates,
+  no unreported private/secret key values.
+
+### Bugs fixed while testing Kotlin/Groovy
+
+1. **Gradle manifest parsing** previously did nothing for `build.gradle` /
+   `build.gradle.kts`; added Groovy/Kotlin DSL coordinate parsing (2- and
+   3-part coordinates, map notation), version-variable resolution, and
+   `libs.versions.toml` catalog parsing. Placeholder versions such as
+   `${bouncycastleVersion}` no longer leak into purls.
+2. **Gradle scripts are also source**: `build.gradle` / `.gradle` / `.kts`
+   are now scanned as Groovy/Kotlin DSL source in addition to manifest
+   extraction, so build-script crypto calls (e.g. MessageDigest helpers) are
+   detected.
+3. **Kotlin constants/templates**: `const val`, constructor default string
+   parameters, and `$var` string templates now resolve; Ktor's
+   `"$encryptAlgorithm/CBC/PKCS5PADDING"` and default `HmacSHA256`/`AES`
+   parameters are detected.
+4. **JVM API coverage**: added `SecretKeySpec`, Auth0 `Algorithm.HMAC256/...`,
+   `KeyProperties.KEY_ALGORITHM_*`, `DigestAlgorithm`/`HashAlgorithm`/
+   `SignatureAlgorithm`, `TlsVersion`, `CipherSuite.TLS_*`, `BCrypt` statics,
+   `MessageDigestPasswordEncoder`, and Spring Security password encoder class
+   references (including static `defaultsForSpringSecurity_*` factories).
+5. **False positives**: Java weak-random findings no longer fire on
+   `import java.util.Random` lines; class-name algorithm scanning skips
+   `*Test`/`*Spec`/`*Specification` classes (e.g. `AesEncryptorSpec` no longer
+   reports AES); weak `CipherSuite.TLS_*` constants now produce a proper
+   protocol-rule finding instead of algorithm-part findings labelled as weak
+   TLS.
+6. **Groovy constants**: `static final String`/`def` constants and local
+   aliases now resolve, fixing Nextflow's `HMAC_SHA256` → `HmacSHA256` →
+   `HMAC-SHA-256` false negative and Rundeck's `SecretKeySpec(..., "HmacSHA256")`.
+7. **Regression tests**: added `tests/test_kotlin_groovy.py` covering language
+   detection, Kotlin/Groovy APIs, lexer masking, Gradle Groovy/Kotlin DSL,
+   version catalogs, and manifest/source dual scanning.
+
+---
+
+# R language support and repository tests
+
+Date: 2026-12-21. Added first-class R detection and tested pycbom on eight
+open-source R repositories with the parity scan configuration. All eight CBOMs
+passed `cyclonedx-cli v0.33.1 --input-version v1_7 --fail-on-errors` and
+pycbom's own schema + invariant validation.
+
+## R support
+
+- R source files (`.R`, `.r`, `.Rscript`) and R Markdown/Quarto (`.Rmd`,
+  `.qmd`, scanning only fenced R code chunks) are detected as language `r`.
+- R `#` comments, quoted strings, and raw-string syntax are masked correctly;
+  `library()`/`require()`/`requireNamespace()` and `pkg::fn()` imports are
+  reported under `py.r.import`.
+- Detected primitives:
+  - `openssl` (`aes_cbc/ctr/gcm_*`, `aes_keywrap`, `aes_keygen`, `rsa_keygen`,
+    `rsa_encrypt/decrypt` including OAEP, `rsa_sign`, `ec_keygen`, `ec_dh`,
+    `ed25519_*`, `x25519_*`, `mldsa_keygen`, `mlkem_keygen`, `sha1/224/256/
+    384/512`, `sha2`, `sha3`, `keccak`, `md5/md4`, `blake2b/2s`,
+    `ripemd160`, `signature_create/verify`, `hmac_init`, hash functions with
+    `key=` detected as HMAC-*)
+  - `digest` (`digest(..., algo=...)`, default MD5, `hmac(..., algo=...)`,
+    `AES(..., mode=...)`, `sha1`; non-cryptographic algorithms such as crc32,
+    xxhash, murmur and spookyhash are ignored)
+  - `sodium` (`data_encrypt/decrypt/tag/verify`, `auth_encrypt/decrypt`,
+    `simple_encrypt/decrypt`, `sig_*`, `keygen/pubkey/diffie_hellman`,
+    `chacha20/xchacha20/salsa20/xsalsa20`, `sha256/512`, `hash` BLAKE2b-256/
+    512, `shorthash` SipHash, `scrypt`, `argon2`, `password_store/verify`)
+  - `jose`/`jwt` (`jwt_encode_hmac`, `jwe_encrypt`, `jwt_encrypt`, JOSE/JWT
+    label parsing for `alg`/`enc`)
+  - `bcrypt`/`argon2`/`scrypt` password hashing
+  - R TLS configuration: `ssl_verifypeer`/`ssl.verifypeer`/`ssl_verifyhost`
+    disabled (`py.r.tls.verify_bypass`), `CURL_SSLVERSION_*`, and `sslversion`
+    literals/constants (`py.r.tls.weak`/`py.r.tls.protocol`)
+  - DESCRIPTION (`Imports`/`Suggests`/`Depends`/`LinkingTo`) and `renv.lock`
+    crypto package dependencies (CRAN purls)
+  - R crypto function definitions in package source files.
+
+## R repositories tested
+
+| Repository | Files | Components | Findings | Algorithms | Valid |
+|---|---:|---:|---:|---:|---|
+| jeroen/openssl | 176 | 146 | 544 | 64 | yes |
+| jeroen/curl | 98 | 0 | 1 | 0 | yes |
+| r-lib/jose | 29 | 34 | 162 | 28 | yes |
+| r-lib/sodium | 29 | 16 | 105 | 16 | yes |
+| eddelbuettel/digest | 118 | 15 | 283 | 15 | yes |
+| r-lib/httr2 | 168 | 21 | 38 | 18 | yes |
+| r-lib/httr | 106 | 14 | 12 | 13 | yes |
+| r-lib/gargle | 103 | 11 | 11 | 10 | yes |
+| **Total** | **827** | **257** | **1,156** | — | **all valid** |
+
+Representative detections include `jeroen/openssl` (AES-CBC/CTR/GCM/WRAP,
+RSA/DSA/ECDSA/Ed25519/X25519, ML-KEM/ML-DSA, SHA-1/2/3, BLAKE2, RIPEMD,
+HMAC variants, PBKDF2, bcrypt, scrypt), `eddelbuettel/digest` (MD5, SHA-1/256/
+384/512, SHA3-384, BLAKE3, HMAC-MD5/SHA-1/SHA-256/SHA-512, AES ECB/CBC/CFB/
+CTR), `r-lib/sodium` (XSalsa20-Poly1305, X25519, Ed25519, BLAKE2b-256/512,
+SipHash, ChaCha20, XChaCha20, Salsa20, XSalsa20, HMAC-SHA-256/512, scrypt,
+Argon2id), `r-lib/jose` (JWE/JWT HMAC/RSA/ECDSA/Ecdh, AES-CBC/CTR/GCM/WRAP,
+PBKDF2), and `r-lib/httr2` (AES-CTR, SHA-256, HMAC-SHA-256, RSAES-OAEP,
+TLS verification bypass).
+
+### Bugs fixed while testing R
+
+1. **R Markdown scanning** extracts only fenced R code chunks (preserving line
+   offsets), so prose mentioning `openssl::sha256` or `md5` is not reported.
+2. **R function definitions**: regex initially allowed whitespace across
+   newlines and reported roxygen-comment line 1; now anchored to horizontal
+   whitespace and points at the actual function definitions.
+3. **curl TLS option constants**: definitions like
+   `CURL_SSLVERSION_TLSv1 <- 1L` in `R/values.R` were misreported as weak TLS
+   config; constant assignments on the LHS are now skipped. Duplicate
+   `ssl_verifypeer`/`ssl_verifyhost` findings on one line are deduplicated.
+4. **C curl macro false positive**: `CURLOPT_SSH_HOST_PUBLIC_KEY_MD5_FIRST`
+   no longer emits MD5; generic C identifier matching skips `CURLOPT_`/`CURL_`
+   option names.
+5. **Generic `hash`/`keygen`/`pubkey` function definitions** in unrelated R
+   packages no longer emit BLAKE2b/X25519; sodium-specific mapping is limited
+   to sodium source paths.
+6. **JWT fallback false positive**: `jwt_sign(claim, private_key)` without an
+   explicit algorithm no longer assumes HMAC-SHA-256.
+7. **OpenSSL hash-as-HMAC**: `openssl::sha1(..., key=...)` /
+   `openssl::sha256(x, key)` are now reported as HMAC-SHA-1/HMAC-SHA-256
+   (instead of plain hashes), fixing missed HMAC usage in `httr` and `httr2`.
+8. **BLAKE2 size canonicalization**: `BLAKE2b-512`/`BLAKE2b-384` were collapsed
+   to `BLAKE2b-256` by the registry digest lookup; fixed `_canonical_digest_from_name`
+   and `_DIGEST_SIZES`, so sodium `hash(x, size = 64)` now emits `BLAKE2b-512`.
+9. **RSA-OAEP hash parameter**: `rsa_encrypt(..., oaep = "sha256")` now emits
+   `RSAES-OAEP-SHA-256` (and OAEP SHA-1 variants), matching JOSE/JWE naming.
+10. **Regression tests**: added `tests/test_r.py` covering detection,
+    primitives, comments/raw strings, TLS options, Rmd extraction, DESCRIPTION/
+    `renv.lock` manifests, and README/description updates.

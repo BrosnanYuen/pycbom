@@ -832,7 +832,7 @@ def detect_cpp(ctx: DetectionContext, src) -> None:
     for m in _c_generic_re.finditer(_c_scan):
         tok = m.group(0)
         low = tok.lower()
-        if "gitsha" in low:
+        if "gitsha" in low or "curlopt" in low or low.startswith("curl_"):
             continue
         entries: list[tuple[str, dict]] = []
         if "chacha" in low and "poly1305" in low:

@@ -52,7 +52,7 @@ Use `deterministic=True` plus `now=...` for byte-reproducible output.
 
 | Area | Coverage |
 |---|---|
-| **Source languages** | JavaScript, TypeScript, Python, Java, C#, Go, Rust, C, C++, PHP, Shell; best-effort Swift, Ruby, Kotlin, Scala (cdxgen parity) |
+| **Source languages** | JavaScript, TypeScript, Python, Java, Kotlin, Groovy, R, C#, Go, Rust, C, C++, PHP, Shell; best-effort Swift, Ruby, Scala, Tcl (cdxgen/parity) |
 | **Certificates** | X.509 PEM/DER (`CERTIFICATE`, `X509 CERTIFICATE`, `TRUSTED CERTIFICATE`), chains/bundles, PKCS#7/CMS, PKCS#12/PFX container sniffing, JKS/JCEKS, JWK/JWKS, CSR, OpenSSH public keys/certs, OpenPGP armored & binary keys, DER private-key forms |
 | **Keys** | PEM/DER PKCS#1, PKCS#8, SEC1, ENCRYPTED-PKCS8, OpenSSH, SPKI/public keys, PKCS#12/JKS entries, JWK, OpenPGP (algorithm, size, curve, encryption state; **never values**) |
 | **Config / infra** | nginx, Apache, OpenSSL `openssl.cnf`, `java.security`, OpenSSH `sshd_config`/`ssh_config`, strongSwan `ipsec.conf`, HAProxy, OpenVPN, WireGuard, PostgreSQL/MySQL/Redis/MongoDB/Elasticsearch, Kubernetes/cert-manager/Envoy/Istio YAML, Terraform HCL, client transport `.properties`/`.env`/YAML |

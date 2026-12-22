@@ -31,8 +31,10 @@ LANG_BY_EXT: dict[str, str] = {
     ".c": "c", ".h": "c",
     ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".tpp": "cpp",
     ".php": "php", ".phtml": "php", ".inc": "php",
+    ".r": "r", ".rscript": "r", ".rmd": "r", ".qmd": "r",
     ".sh": "shell", ".bash": "shell", ".zsh": "shell", ".ksh": "shell", ".bats": "shell", ".tcl": "tcl",
     ".kt": "kotlin", ".kts": "kotlin",
+    ".groovy": "groovy", ".gvy": "groovy", ".gy": "groovy", ".gsh": "groovy", ".gradle": "groovy",
     ".scala": "scala", ".rb": "ruby", ".swift": "swift",
 }
 
@@ -50,7 +52,8 @@ CONFIG_EXT: dict[str, str] = {
 }
 
 REQUIRED_LANGUAGES = [
-    "javascript", "typescript", "python", "java", "csharp", "go", "rust", "c", "cpp", "php", "shell",
+    "javascript", "typescript", "python", "java", "kotlin", "groovy", "r",
+    "csharp", "go", "rust", "c", "cpp", "php", "shell",
 ]
 
 
@@ -239,14 +242,14 @@ def mask_source(text: str, language: str) -> tuple[str, list[Literal]]:
         literals.append(Literal(start, end, value, quote, li + 1, start - line_starts[li] + 1))
 
     line_comment_double_slash = lang in {
-        "javascript", "typescript", "java", "csharp", "go", "rust", "c", "cpp", "php", "kotlin", "scala", "swift",
+        "javascript", "typescript", "java", "csharp", "go", "rust", "c", "cpp", "php", "kotlin", "groovy", "scala", "swift",
     }
     block_comments = lang in {
-        "javascript", "typescript", "java", "csharp", "go", "rust", "c", "cpp", "php", "kotlin", "scala", "swift",
+        "javascript", "typescript", "java", "csharp", "go", "rust", "c", "cpp", "php", "kotlin", "groovy", "scala", "swift",
     }
-    hash_comments = lang in {"python", "shell", "php", "ruby"}
+    hash_comments = lang in {"python", "shell", "php", "ruby", "r"}
     nested_block = lang == "rust"
-    triple_quotes = lang in {"python"}
+    triple_quotes = lang in {"python", "kotlin", "groovy"}
     backtick_string = lang in {"javascript", "typescript", "go"}
     verbatim_csharp = lang == "csharp"
     rust_raw = lang == "rust"

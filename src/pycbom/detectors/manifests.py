@@ -79,7 +79,24 @@ _MAVEN_LIBS = {
     "io.jsonwebtoken": ("JJWT", ["HMAC-SHA-256", "RSA", "ECDSA-SHA-256"]),
     "com.auth0": ("java-jwt", ["HMAC-SHA-256", "RSA", "ECDSA-SHA-256"]),
     "org.jose4j": ("jose4j", ["HMAC-SHA-256", "RSA", "ECDSA-SHA-256"]),
+    "com.google.crypto.tink": ("Tink", ["AES-256-GCM", "AES-GCM", "RSA", "ECDSA", "Ed25519", "ML-KEM-768", "ML-DSA-65"]),
+    "org.conscrypt": ("Conscrypt", ["TLS", "AES-256-GCM", "ChaCha20-Poly1305", "ECDH", "RSA", "ECDSA"]),
+    "androidx.security:security-crypto": ("Jetpack Security", ["AES-256-GCM"]),
+    "org.springframework.security:spring-security-crypto": ("Spring Security Crypto", ["bcrypt", "PBKDF2", "scrypt", "Argon2id"]),
 }
+
+
+def _maven_lib_info(group: str, artifact: str):
+    full = f"{group}:{artifact}"
+    for key, val in _MAVEN_LIBS.items():
+        if ":" in key:
+            if full == key or full.startswith(key + ":"):
+                return val
+        elif group.startswith(key):
+            return val
+    if "bcprov" in artifact or "bcpkix" in artifact:
+        return ("Bouncy Castle", ["AES-256-GCM", "RSA", "ECDSA", "Ed25519", "ML-KEM-768", "ML-DSA-65"])
+    return None
 _CARGO_LIBS = {
     "ring": ("ring", ["SHA-256", "HMAC-SHA-256", "AES-256-GCM", "ChaCha20-Poly1305", "ECDSA-SHA-256", "Ed25519", "X25519", "RSA"]),
     "rustls": ("rustls", ["TLS", "AES-256-GCM", "ChaCha20-Poly1305"]),
@@ -105,6 +122,23 @@ _COMPOSER_LIBS = {
     "firebase/php-jwt": ("firebase/php-jwt", ["HMAC-SHA-256", "RSASSA-PKCS1-v1_5-SHA-256", "ECDSA-SHA-256"]),
     "lcobucci/jwt": ("lcobucci/jwt", ["HMAC-SHA-256", "RSA", "ECDSA-SHA-256"]),
     "web-token/jwt-framework": ("web-token/jwt-framework", ["HMAC-SHA-256", "RSA", "ECDSA-SHA-256"]),
+}
+_R_LIBS = {
+    "openssl": ("openssl", ["AES-256-GCM", "AES-CBC", "AES-CTR", "RSA", "ECDSA", "Ed25519", "X25519", "SHA-256", "HMAC-SHA-256", "PBKDF2"]),
+    "digest": ("digest", ["MD5", "SHA-1", "SHA-256", "SHA-512", "HMAC-SHA-256", "BLAKE3"]),
+    "sodium": ("sodium", ["X25519", "XSalsa20-Poly1305", "Ed25519", "ChaCha20-Poly1305", "BLAKE2b-256", "scrypt", "Argon2id"]),
+    "bcrypt": ("bcrypt", ["bcrypt"]),
+    "argon2": ("argon2", ["Argon2id"]),
+    "scrypt": ("scrypt", ["scrypt"]),
+    "jose": ("jose", ["HMAC-SHA-256", "RSASSA-PKCS1-v1_5-SHA-256", "ECDSA-SHA-256", "AES-256-GCM", "RSAES-OAEP"]),
+    "jwt": ("jwt", ["HMAC-SHA-256", "RSASSA-PKCS1-v1_5-SHA-256", "ECDSA-SHA-256"]),
+    "pki": ("PKI", ["RSA", "ECDSA"]),
+    "x509": ("x509", ["RSA", "ECDSA"]),
+    "gpg": ("gpg", ["RSA", "DSA", "Ed25519", "AES-256"]),
+    "sigstore": ("sigstore", ["ECDSA-SHA-256", "RSA"]),
+    "keyring": ("keyring", ["AES-256-GCM"]),
+    "secret": ("secret", ["AES-256-GCM"]),
+    "vaultr": ("vaultr", ["AES-256-GCM"]),
 }
 _CSHARP_LIBS = {
     "bouncycastle": ("BouncyCastle", ["AES-256-GCM", "RSA", "ECDSA", "Ed25519"]),
@@ -298,6 +332,90 @@ def detect_manifest(ctx: DetectionContext, path: str, text: str) -> None:
                             "Go toolchain stdlib", ["AES-256-GCM", "SHA-256", "RSA", "ECDSA", "Ed25519", "ML-KEM-768"],
                             readiness_key="go")
         return
+    if name in ("build.gradle", "build.gradle.kts") or ext == ".gradle":
+        _gradle_dep = r"(?:implementation|api|compile|compileOnly|runtimeOnly|testImplementation|testCompileOnly|testRuntimeOnly|androidTestImplementation|debugImplementation|releaseImplementation|kapt|ksp|classpath)"
+        def _resolve_gradle_ver(ver):
+            if not ver:
+                return ver
+            pm = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", ver.strip())
+            if pm:
+                vm = re.search(rf"(?m)^\s*(?:(?:def|val|var|ext\.)\s*)?{re.escape(pm.group(1))}\s*[:=]\s*[\"\']?([^\"\'\s]+)", text)
+                return vm.group(1) if vm else None
+            return ver
+        # 'group:artifact[:version]' coordinates in Groovy or Kotlin DSL strings
+        for m in re.finditer(
+            rf"(?m)^\s*{_gradle_dep}\b[^\n]*?([\"\'])([A-Za-z0-9_.\-]+):([A-Za-z0-9_.\-]+)(?::([^\"\'\s,]+))?\1",
+            text,
+        ):
+            group, artifact = m.group(2), m.group(3)
+            ver = _resolve_gradle_ver(m.group(4))
+            info = _maven_lib_info(group, artifact)
+            if info:
+                _record_library(ctx, path, text.count("\n", 0, m.start()) + 1, f"{group}:{artifact}",
+                                ver, "maven", "maven", f"{group}:{artifact}", info[1],
+                                readiness_key="bouncycastle" if "bcprov" in artifact else None)
+        # map notation: implementation group: 'g', name: 'a', version: 'v'
+        for m in re.finditer(
+            rf"(?m)^\s*{_gradle_dep}\b[^\n]*?group\s*:\s*([\"\'])([^\"\']+)\1\s*,\s*name\s*:\s*([\"\'])([^\"\']+)\3"
+            r"(?:\s*,\s*version\s*:\s*([\"\'])([^\"\']+)\5)?",
+            text,
+        ):
+            group, artifact = m.group(2), m.group(4)
+            ver = _resolve_gradle_ver(m.group(6))
+            info = _maven_lib_info(group, artifact)
+            if info:
+                _record_library(ctx, path, text.count("\n", 0, m.start()) + 1, f"{group}:{artifact}",
+                                ver, "maven", "maven", f"{group}:{artifact}", info[1],
+                                readiness_key="bouncycastle" if "bcprov" in artifact else None)
+        return
+    if name == "libs.versions.toml":
+        versions: dict[str, str] = {}
+        section = ""
+        for lineno, line in enumerate(text.splitlines(), 1):
+            s = line.strip()
+            if not s or s.startswith("#"):
+                continue
+            if s.startswith("[") and s.endswith("]"):
+                section = s.strip("[] ").strip()
+                continue
+            if section == "versions":
+                m = re.match(r"([A-Za-z0-9_.-]+)\s*=\s*[\"']([^\"']+)[\"']", s)
+                if m:
+                    versions[m.group(1)] = m.group(2)
+                continue
+            if section != "libraries":
+                continue
+            alias_m = re.match(r"([A-Za-z0-9_.-]+)\s*=", s)
+            if not alias_m:
+                continue
+            module = None
+            ver = None
+            mm = re.search(r"module\s*=\s*[\"']([^\"']+)[\"']", s)
+            if mm:
+                module = mm.group(1)
+                vm = re.search(r"version\.ref\s*=\s*[\"']([^\"']+)[\"']", s)
+                if vm:
+                    ver = versions.get(vm.group(1))
+                else:
+                    vm2 = re.search(r"version\s*=\s*[\"']([^\"']+)[\"']", s)
+                    if vm2:
+                        ver = vm2.group(1)
+            else:
+                im = re.match(r"[A-Za-z0-9_.-]+\s*=\s*[\"']([^\"']+)[\"']", s)
+                if im:
+                    parts = im.group(1).split(":")
+                    if len(parts) >= 2:
+                        module = f"{parts[0]}:{parts[1]}"
+                        if len(parts) >= 3:
+                            ver = parts[2]
+            if not module or ":" not in module:
+                continue
+            group, artifact = module.split(":", 1)
+            info = _maven_lib_info(group, artifact)
+            if info:
+                _record_library(ctx, path, lineno, module, ver, "maven", "maven", module, info[1],
+                                readiness_key="bouncycastle" if "bcprov" in artifact else None)
+        return
     if name == "pom.xml":
         for m in re.finditer(r"<dependency>(.*?)</dependency>", text, re.S):
             block = m.group(1)
@@ -308,16 +426,7 @@ def detect_manifest(ctx: DetectionContext, path: str, text: str) -> None:
                 continue
             group, artifact = g.group(1), a.group(1)
             key = f"{group}:{artifact}"
-            info = None
-            for maven_group, val in _MAVEN_LIBS.items():
-                if group.startswith(maven_group):
-                    info = val
-                    break
-            if not info:
-                if "bcprov" in artifact or "bcpkix" in artifact:
-                    info = ("Bouncy Castle", ["AES-256-GCM", "RSA", "ECDSA", "Ed25519", "ML-KEM-768", "ML-DSA-65"])
-                elif artifact in ("commons-codec",) and False:
-                    info = None
+            info = _maven_lib_info(group, artifact)
             if info:
                 line = text.count("\n", 0, a.start()) + 1
                 _record_library(ctx, path, line, key, v.group(1) if v else None, "maven", "maven",
@@ -369,6 +478,44 @@ def detect_manifest(ctx: DetectionContext, path: str, text: str) -> None:
             if m and m.group(1) in _GEM_LIBS:
                 info = _GEM_LIBS[m.group(1)]
                 _record_library(ctx, path, lineno, m.group(1), m.group(2), "gem", "gem", info[0], info[1])
+        return
+    if name == "description":
+        for field in ("Imports", "Suggests", "Depends", "LinkingTo"):
+            fm = re.search(rf"(?mi)^{field}:\s*(.*(?:\n[ \t]+.*)*)", text)
+            if not fm:
+                continue
+            block = fm.group(1)
+            for m in re.finditer(r"([A-Za-z][A-Za-z0-9.]*)\s*(?:\(([^)]*)\))?", block):
+                pkg = m.group(1)
+                if pkg in ("R", "base", "methods", "utils", "stats", "graphics", "grDevices", "datasets", "tools", "compiler", "parallel", "grid", "splines", "tcltk", "stats4"):
+                    continue
+                info = _R_LIBS.get(pkg.lower())
+                if not info:
+                    continue
+                ver = None
+                if m.group(2):
+                    vm = re.search(r"(\d+(?:\.\d+)+)", m.group(2))
+                    if vm:
+                        ver = vm.group(1)
+                _record_library(ctx, path, text.count("\n", 0, fm.start() + m.start()) + 1, pkg, ver,
+                                "cran", "cran", info[0], info[1])
+        return
+    if name == "renv.lock":
+        try:
+            data = json.loads(text)
+        except Exception:
+            return
+        pkgs = data.get("Packages")
+        if isinstance(pkgs, dict):
+            for pkg, meta in pkgs.items():
+                info = _R_LIBS.get(str(pkg).lower())
+                if not info:
+                    continue
+                ver = meta.get("Version") if isinstance(meta, dict) else None
+                line = _line_of(text, f'"{pkg}"')
+                _record_library(ctx, path, line, str(pkg), str(ver) if ver else None, "cran", "cran",
+                                info[0], info[1],
+                                readiness_key=None)
         return
     if ext in (".csproj", ".fsproj", ".vbproj") or name == "packages.config":
         for m in re.finditer(r'<PackageReference\s+Include="([^"]+)"(?:\s+Version="([^"]+)")?', text):
